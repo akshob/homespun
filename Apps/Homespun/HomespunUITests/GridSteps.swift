@@ -181,7 +181,14 @@ extension XCUIApplication {
     /// Flips a switch: its knob on an iPhone (the row's middle is its label), the checkbox itself on
     /// iPhone Duo's inner display.
     @MainActor func tapSwitch(_ toggle: XCUIElement) {
-        if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        let frame = control.frame
+        if frame.height > 0, (1.6...3.0).contains(frame.width / frame.height),
+           let value = control.value as? String, value == "0" || value == "1" {
+            control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.22 : 0.78, dy: 0.5)).tap()
+        } else {
+            control.tap()
+        }
     }
 
     /// Turns automatic mode on from its page for everything not backed up yet (Debug builds have
