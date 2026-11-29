@@ -118,6 +118,24 @@ func concurrentLedgerProjectionsShareTheReadAndRecoverAfterFailure(failing: Bool
     try await fixture.store.close()
 }
 
+@Test func aProjectionJoiningAfterAWriteDoesNotReuseAnOlderCompletedRead() async throws {
+    let fixture = try await BackupStoreFixture.make()
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let ledger = CompactLedger(store: fixture.store), gate = ProjectionReadGate()
+    await ledger.setProjectionReadGate({ try await gate.pause() }, afterRead: true)
+    let earlier = Task { try await ledger.projection() }
+    await gate.waitUntilEntered()
+    try await ledger.record(original: "later", compact: "later-copy", originalBytes: 100, compactBytes: 10)
+    let later = Task { try await ledger.projection() }
+    try await Task.sleep(for: .milliseconds(50))
+    await gate.release(failing: false)
+    #expect(try await earlier.value.entries["later"] == nil)
+    #expect(try await later.value.entries["later"]?.compactIdentifier == "later-copy")
+    #expect(await gate.reads == 2)
+    await ledger.setProjectionReadGate(nil)
+    try await fixture.store.close()
+}
+
 /// Frozen on-disk Codable shapes from b35fc19's CompactLedger, AutomaticMode.State and CompactSchedule.
 /// Do not encode migration fixtures with today's models: that would silently change the source format.
 private enum HomespunOneDisk {

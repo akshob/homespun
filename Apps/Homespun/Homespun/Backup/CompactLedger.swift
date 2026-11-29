@@ -46,8 +46,13 @@ actor CompactLedger {
     nonisolated let store: BackupStore
     nonisolated let namespace: String
     private var cached: (revision: BackupStore.ProjectionRevision, projection: BackupStore.LedgerProjection)?
-    private var inFlight: Task<BackupStore.LedgerProjection, Error>?
+    private struct Read: Sendable {
+        var revision: BackupStore.ProjectionRevision
+        var projection: BackupStore.LedgerProjection
+    }
+    private var inFlight: Task<Read, Error>?
     private var projectionReadGate: (@Sendable () async throws -> Void)?
+    private var gateAfterRead = false
 
     static var defaultURL: URL { URL.applicationSupportDirectory.appendingPathComponent("Homespun/ledger.json") }
 
@@ -67,17 +72,23 @@ actor CompactLedger {
     }
 
     func projection() async throws -> BackupStore.LedgerProjection {
-        if let inFlight { return try await inFlight.value }
-        // Install before the revision read suspends, so launch callers share that read too.
+        if let inFlight {
+            let required = try await store.projectionRevision()
+            let read = try await inFlight.value
+            if read.revision == required { return read.projection }
+            // A caller after a write cannot use the older read it joined.
+            return try await projection()
+        }
+        // Install before the revision read suspends, so launch callers join this computation.
         let work = Task {
             defer { inFlight = nil }
             return try await readProjection()
         }
         inFlight = work
-        return try await work.value
+        return try await work.value.projection
     }
 
-    private func readProjection() async throws -> BackupStore.LedgerProjection {
+    private func readProjection() async throws -> Read {
         let started = ContinuousClock.now
         let signpost = PerfMonitor.signposter.beginInterval("LedgerProjection", id: PerfMonitor.signposter.makeSignpostID())
         var cacheHit = false
@@ -92,16 +103,20 @@ actor CompactLedger {
         let revision = try await store.projectionRevision()
         if let cached, cached.revision == revision {
             cacheHit = true
-            return cached.projection
+            return Read(revision: revision, projection: cached.projection)
         }
-        try await projectionReadGate?()
+        if !gateAfterRead { try await projectionReadGate?() }
         let result = try await store.ledgerProjection(namespace: namespace)
+        if gateAfterRead { try await projectionReadGate?() }
         entries = result.entries.count
         cached = (revision, result)
-        return result
+        return Read(revision: revision, projection: result)
     }
 
-    func setProjectionReadGate(_ gate: (@Sendable () async throws -> Void)?) { projectionReadGate = gate }
+    func setProjectionReadGate(_ gate: (@Sendable () async throws -> Void)?, afterRead: Bool = false) {
+        projectionReadGate = gate
+        gateAfterRead = afterRead
+    }
 
     func entry(for original: String) async throws -> Entry? { try await snapshot()[original] }
     func compactIdentifier(for original: String) async throws -> String? { try await entry(for: original)?.compactIdentifier }
