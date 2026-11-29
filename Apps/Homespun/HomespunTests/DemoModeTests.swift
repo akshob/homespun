@@ -806,6 +806,36 @@ import UIKit
         }
     }
 
+    @Test func workAdmittedWhileTheDriverChecksItsRetryDeadlineGetsAnotherDrive() async throws {
+        try await withAdmissionJob { fixture, job, context in
+            let clock = DiscoveryClock(), idle = OneShotBarrier()
+            let coordinator = BackupCoordinator(store: job.ledger.store, photos: fixture.session.library,
+                namespace: job.ledger.namespace, discoverySleep: { try await clock.sleep($0) })
+            do {
+                let policy = try await job.settings.backupSpacePolicy(store: job.ledger.store)
+                try await coordinator.activate(context, policy: policy)
+                coordinator.driverIdleGate = { await idle.pause() }
+                coordinator.setVisible(true)
+                try await eventually { await idle.arrivals == 1 }
+                let photo = try sample(fixture.session.library, "photo")
+                let batch = try await coordinator.admit([photo.id], compact: true, trigger: .manual)
+                let id = try #require(batch.operationIDs.first)
+                try await eventually { await clock.waiting == 1 }
+                #expect(try await job.ledger.store.operation(id)?.backup == .selected)
+                coordinator.driverIdleGate = nil
+                await idle.release()
+                // Discovery remains held: only the pending drive can start the admitted upload.
+                try await eventually { try await job.ledger.store.operation(id)?.backup == .retained }
+                try await coordinator.stopAndWait()
+            } catch {
+                await idle.release()
+                try? await coordinator.stopAndWait()
+                throw error
+            }
+            #expect(await clock.waiting == 0)
+        }
+    }
+
     @Test func retainedGridFactNotifiesWithoutAPhaseChangeAndClearsAcrossBindingLifetime() async throws {
         let fixture = try await Fixture.make()
         let settings = AppSettings(defaults: fixture.session.defaults, photos: fixture.session.library,

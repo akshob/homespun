@@ -70,6 +70,7 @@ final class BackupCoordinator {
     var localWork: @MainActor (Int) -> Void = { _ in }
     var failed: @MainActor (Error) -> Void = { _ in }
     var recovered: @MainActor () -> Void = {}
+    var driverIdleGate: (@Sendable () async -> Void)?
     var notifyReady: @MainActor (BackupBindingContext) async throws -> Bool = { _ in false }
 
     init(store: BackupStore, photos: any PhotoSource, namespace: String,
@@ -258,7 +259,11 @@ final class BackupCoordinator {
         guard driver == nil else { driveAgain = true; return }
         let mine = generation
         driver = Task {
-            defer { driver = nil }
+            defer {
+                driver = nil
+                // Work can arrive while the retry-deadline read is suspended.
+                if driveAgain, generation == mine { drive() }
+            }
             do {
                 repeat {
                     driveAgain = false
@@ -285,6 +290,7 @@ final class BackupCoordinator {
                         }
                     }
                 } while driveAgain && !Task.isCancelled
+                await driverIdleGate?()
                 try await scheduleRetry(generation: mine)
             } catch {
                 if !(error is CancellationError) { failed(error) }
