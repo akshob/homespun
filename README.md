@@ -385,6 +385,10 @@ uncached `LedgerProjection`, `FirstRefreshGrid`, `RefreshQueue` and the asynchro
 the matching intervals and badge-build events in `Interactions`. These local logs contain
 only timings and counts. Job updates are replayed into an in-progress badge build; earlier-backup
 scanning starts after the first grid frame (or two seconds after launch on another tab). Neither change bypasses Free Up's readiness or proof checks.
+Concurrent launch projection requests share one ledger read. Reachability checks rebuild earlier-backup
+badges only when authenticated trust changes. Ledger reads reuse decoders and indexed columns, share
+repeated server-origin decoding, and leave already-current legacy checks untouched. The first grid
+still waits for the real ledger state; no provisional badges authorize selection, Restore or Free Up.
 
 ## Homespun Server
 

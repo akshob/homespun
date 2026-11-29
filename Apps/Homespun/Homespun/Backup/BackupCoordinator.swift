@@ -584,6 +584,8 @@ final class BackupCoordinator {
                     guard !retired, visible, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     try await sync.synchronize(context)
+                    guard !retired, visible, !suspended, generation == mine,
+                          self.context?.binding.id == context.binding.id else { return }
                     if retryAttempts.isEmpty { recovered() }
                     drive()
                 } catch {

@@ -69,6 +69,7 @@ final class LibraryController {
     private var legacyCount = 0
     private var dismissedLegacyNotice: String?
     @ObservationIgnored private var legacyChecksInvalidated = false
+    @ObservationIgnored private var observedLegacyTrust: ServerTrust?
     @ObservationIgnored private var firstGridShown = false
     @ObservationIgnored private var deferredLegacyProjection: BackupStore.LedgerProjection?
     @ObservationIgnored private var firstGridRefreshStarted = false
@@ -202,14 +203,14 @@ final class LibraryController {
         observeLegacyTrust()
     }
 
-    private func observeLegacyTrust() {
-        guard !retired, !settings.isDemo else { return }
-        withObservationTracking {
-            if case .blocked = settings.connectionTrust { legacyChecksInvalidated = true }
+    @discardableResult private func observeLegacyTrust() -> Bool {
+        guard !retired, !settings.isDemo else { return false }
+        let trust = withObservationTracking {
+            settings.connectionTrust
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.retired else { return }
-                self.observeLegacyTrust()
+                guard self.observeLegacyTrust() else { return }
                 guard self.admit() else { return }
                 defer { self.finishedOperation() }
                 self.legacyCheckTask?.cancel()
@@ -217,6 +218,10 @@ final class LibraryController {
                 await self.refreshGrid()
             }
         }
+        let changed = observedLegacyTrust.map { $0 != trust } ?? false
+        observedLegacyTrust = trust
+        if case .blocked = trust { legacyChecksInvalidated = true }
+        return changed
     }
 
     var isRemoving: Bool { if case .checking = removal { true } else { false } }

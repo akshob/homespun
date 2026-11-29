@@ -62,6 +62,62 @@ private struct BackupStoreFixture {
 
 private enum PhotoHandoffTestFailure: Error, Equatable { case interrupted }
 
+private actor ProjectionReadGate {
+    private(set) var reads = 0
+    private var entered: CheckedContinuation<Void, Never>?
+    private var held: [CheckedContinuation<Void, Error>] = []
+    private var released = false
+
+    func pause() async throws {
+        reads += 1
+        entered?.resume()
+        entered = nil
+        guard !released else { return }
+        try await withCheckedThrowingContinuation { held.append($0) }
+    }
+
+    func waitUntilEntered() async {
+        if reads > 0 { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+
+    func release(failing: Bool) {
+        released = true
+        let held = held
+        self.held = []
+        for waiter in held {
+            if failing { waiter.resume(throwing: PhotoHandoffTestFailure.interrupted) }
+            else { waiter.resume() }
+        }
+    }
+}
+
+@Test(arguments: [false, true])
+func concurrentLedgerProjectionsShareTheReadAndRecoverAfterFailure(failing: Bool) async throws {
+    let fixture = try await BackupStoreFixture.make()
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let ledger = CompactLedger(store: fixture.store), gate = ProjectionReadGate()
+    await ledger.setProjectionReadGate { try await gate.pause() }
+    let reads = (0..<16).map { _ in Task { try await ledger.projection() } }
+    await gate.waitUntilEntered()
+    // Let every caller reach the held read, not just the first task that was scheduled.
+    try await Task.sleep(for: .milliseconds(50))
+    await gate.release(failing: failing)
+    for read in reads {
+        if failing {
+            await #expect(throws: PhotoHandoffTestFailure.interrupted) { try await read.value }
+        } else {
+            #expect(try await read.value.backedUp["item"]?.origin == fixture.binding.origin)
+        }
+    }
+    #expect(await gate.reads == 1)
+    await ledger.setProjectionReadGate(nil)
+    #expect(try await ledger.projection().backedUp["item"]?.origin == fixture.binding.origin)
+    try await fixture.store.setKeptDecision(["item"], namespace: "photos", kept: true)
+    #expect(try await ledger.projection().kept == ["item"], "A completed shared read must not hide later writes")
+    try await fixture.store.close()
+}
+
 /// Frozen on-disk Codable shapes from b35fc19's CompactLedger, AutomaticMode.State and CompactSchedule.
 /// Do not encode migration fixtures with today's models: that would silently change the source format.
 private enum HomespunOneDisk {

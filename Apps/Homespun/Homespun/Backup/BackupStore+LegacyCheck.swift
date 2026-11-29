@@ -10,6 +10,13 @@ extension BackupStore {
     }
 
     func discardLegacyChecks(exceptScope: String? = nil) throws {
+        let needed = try readState { connection in
+            if let exceptScope {
+                return try !connection.rows("SELECT 1 FROM legacy_checks WHERE scope != ? LIMIT 1", [.text(exceptScope)]).isEmpty
+            }
+            return try !connection.rows("SELECT 1 FROM legacy_checks LIMIT 1").isEmpty
+        }
+        guard needed else { return }
         try mutateState { connection in
             if let exceptScope {
                 _ = try connection.execute("DELETE FROM legacy_checks WHERE scope != ?", [.text(exceptScope)])
@@ -62,24 +69,31 @@ extension BackupStore {
         }
     }
 
-    static func legacyChecks(namespace: String, _ connection: BackupDatabase.Connection) throws -> [String: LegacyCheck.Record] {
-        var records: [String: LegacyCheck.Record] = [:]
-        for row in try connection.rows("""
-            SELECT * FROM legacy_checks WHERE namespace = ?
-            """, [.text(namespace)]) {
-            guard let role = ServerAPI.ResourceRole(rawValue: try row.text("role")),
-                  case .real(let checkedAt)? = row.values["checked_at"] else { continue }
-            let item = try row.text("item")
-            let compact: String? = if case .text(let value)? = row.values["compact"] { value } else { nil }
-            let origin: BackupAPI.Origin? = if case .blob(let data)? = row.values["origin"] {
-                try Self.decode(BackupAPI.Origin.self, data)
-            } else { nil }
-            records[item] = .init(candidate: .init(item: item, asset: try row.text("asset"),
-                bytes: Int(try row.integer("bytes")), role: role, compact: compact), scope: try row.text("scope"),
+    static func legacyChecks(namespace: String, _ connection: BackupDatabase.Connection,
+                             decoder: JSONDecoder = JSONDecoder()) throws -> [String: LegacyCheck.Record] {
+        var origins: [Data: BackupAPI.Origin] = [:]
+        let records: [(String, LegacyCheck.Record)] = try connection.mapRows("""
+            SELECT item,scope,origin,asset,verified,bytes,role,compact,checked_at FROM legacy_checks WHERE namespace = ?
+            """, [.text(namespace)]) { row -> (String, LegacyCheck.Record)? in
+            guard let role = ServerAPI.ResourceRole(rawValue: try row.text(6)),
+                  case .real(let checkedAt) = row.values[8] else { return nil }
+            let item = try row.text(0)
+            let compact: String? = if case .text(let value) = row.values[7] { value } else { nil }
+            let origin: BackupAPI.Origin?
+            if case .blob(let data) = row.values[2] {
+                if let cached = origins[data] { origin = cached }
+                else {
+                    let decoded = try decoder.decode(BackupAPI.Origin.self, from: data)
+                    origins[data] = decoded
+                    origin = decoded
+                }
+            } else { origin = nil }
+            return (item, .init(candidate: .init(item: item, asset: try row.text(3),
+                bytes: Int(try row.integer(5)), role: role, compact: compact), scope: try row.text(1),
                 origin: origin,
-                verified: try row.integer("verified") == 1,
-                checkedAt: Date(timeIntervalSinceReferenceDate: checkedAt))
-        }
-        return records
+                verified: try row.integer(4) == 1,
+                checkedAt: Date(timeIntervalSinceReferenceDate: checkedAt)))
+        }.compactMap { $0 }
+        return Dictionary(records, uniquingKeysWith: { _, last in last })
     }
 }

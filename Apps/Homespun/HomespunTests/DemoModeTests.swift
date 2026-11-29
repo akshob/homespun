@@ -753,6 +753,13 @@ import UIKit
             let operation = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first)
             #expect(!operation.attention && operation.notBefore != nil && operation.lease == nil)
             #expect(await clock.intervals == [.seconds(5)])
+            if code == .networkConnectionLost {
+                await job.suspendAndWait()
+                #expect(await clock.waiting == 0)
+                job.resumeExecution()
+                try await eventually { await clock.waiting == 1 }
+                #expect(try await job.ledger.store.operation(operation.id)?.notBefore == operation.notBefore)
+            }
             time.advance()
             #expect(await clock.advance())
             try await eventually { job.states[photo.id]?.phase == .saved && !job.waitingForServer }

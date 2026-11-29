@@ -206,6 +206,7 @@ final class CompactJob {
             waitingForServer = true
             return
         }
+        waitingForServer = false
         queueProblem = error.localizedDescription
     }
 
