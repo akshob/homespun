@@ -30,6 +30,11 @@ final class BackupCoordinator {
         var id: UUID
         var task: Task<Void, Never>
     }
+    private struct RetryWake {
+        var id: UUID
+        var date: Date
+        var task: Task<Void, Never>
+    }
 
     let store: BackupStore
     let photos: any PhotoSource
@@ -41,6 +46,10 @@ final class BackupCoordinator {
     private var discovery: Discovery?
     private var discoveryAgain = false
     private let discoverySleep: @Sendable (Duration) async throws -> Void
+    private let retrySleep: @Sendable (Duration) async throws -> Void
+    private let retryNow: @Sendable () -> Date
+    private var retryWake: RetryWake?
+    private var retryAttempts: [UUID: Int] = [:]
     private var resultSync: ResultSync
     private var driveAgain = false
     private var retired = false
@@ -60,14 +69,19 @@ final class BackupCoordinator {
     var progress: @MainActor (UUID, String) -> Void = { _, _ in }
     var localWork: @MainActor (Int) -> Void = { _ in }
     var failed: @MainActor (Error) -> Void = { _ in }
+    var recovered: @MainActor () -> Void = {}
     var notifyReady: @MainActor (BackupBindingContext) async throws -> Bool = { _ in false }
 
     init(store: BackupStore, photos: any PhotoSource, namespace: String,
-         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retrySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retryNow: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
         self.photos = photos
         self.namespace = namespace
         self.discoverySleep = discoverySleep
+        self.retrySleep = retrySleep
+        self.retryNow = retryNow
         resultSync = ResultSync(store: store)
         configureSync()
     }
@@ -93,6 +107,10 @@ final class BackupCoordinator {
             return
         }
         generation &+= 1
+        retryWake?.task.cancel()
+        let previousRetry = retryWake
+        retryWake = nil
+        retryAttempts = [:]
         let mine = generation, old = self.context
         self.context = nil
         discovery?.task.cancel()
@@ -105,6 +123,7 @@ final class BackupCoordinator {
         await resultSync.stopAndWait()
         await previousDriver?.value
         await previousDiscovery?.task.value
+        await previousRetry?.task.value
         let previous = active.values.map(\.task)
         for task in previous { await task.value }
         if let old { BackupExecutionSessions.release(old.session.id) }
@@ -199,7 +218,12 @@ final class BackupCoordinator {
     func reconcile() async throws {
         guard !retired, !suspended, let context else { return }
         drive()
-        try await resultSync.synchronize(context)
+        do { try await resultSync.synchronize(context) }
+        catch {
+            scheduleDiscovery()
+            throw error
+        }
+        if !retired, !suspended, self.context?.binding.id == context.binding.id, retryAttempts.isEmpty { recovered() }
         drive()
         scheduleDiscovery()
     }
@@ -224,7 +248,7 @@ final class BackupCoordinator {
 
     func setVisible(_ visible: Bool) {
         self.visible = visible
-        if !visible { discovery?.task.cancel() }
+        if !visible { discovery?.task.cancel(); retryWake?.task.cancel() }
         else { drive(); scheduleDiscovery() }
     }
 
@@ -243,7 +267,7 @@ final class BackupCoordinator {
                         var slots = limit - active.values.count { $0.stage == stage }
                         guard slots > 0 else { continue }
                         var operations = try await store.deviceRunnable(stage, binding: context.binding,
-                            namespace: namespace, limit: 200).filter { active[$0.id] == nil }
+                            namespace: namespace, limit: 200, now: retryNow()).filter { active[$0.id] == nil }
                         if stage == .upload, let last = uploadOrder, let position = operations.firstIndex(where: { $0.id == last }) {
                             operations = Array(operations.dropFirst(position + 1)) + Array(operations.prefix(position + 1))
                         }
@@ -261,6 +285,7 @@ final class BackupCoordinator {
                         }
                     }
                 } while driveAgain && !Task.isCancelled
+                try await scheduleRetry(generation: mine)
             } catch {
                 if !(error is CancellationError) { failed(error) }
             }
@@ -287,6 +312,10 @@ final class BackupCoordinator {
                     }
                 }
                 try await store.release(lease)
+                if lease.stage != .preparation, !retired, !suspended, generation == mine {
+                    retryAttempts[operation.id] = nil
+                    if retryAttempts.isEmpty { recovered() }
+                }
             } catch {
                 do {
                     if error is CancellationError || Task.isCancelled {
@@ -294,9 +323,12 @@ final class BackupCoordinator {
                     } else if error is BackupSpaceFailure {
                         try await store.deferLease(lease, until: Date().addingTimeInterval(30))
                         failed(error)
-                    } else if ServerClient.isConnectionFailure(error) {
-                        try await store.deferLease(lease, until: Date().addingTimeInterval(30))
-                        failed(error)
+                    } else if ServerClient.isTransient(error) {
+                        let attempt = retryAttempts[operation.id, default: 0]
+                        let delays: [TimeInterval] = [5, 15, 30, 60, 120, 300]
+                        retryAttempts[operation.id] = min(attempt + 1, delays.count - 1)
+                        try await store.deferLease(lease, until: retryNow().addingTimeInterval(delays[min(attempt, delays.count - 1)]))
+                        if !retired, !suspended, generation == mine { failed(error) }
                     } else if error is BackupDatabase.Failure || error is BackupDatabase.RollbackFailure {
                         failed(error)
                         try await store.deferLease(lease, until: Date().addingTimeInterval(30))
@@ -325,6 +357,31 @@ final class BackupCoordinator {
         }
         active[operation.id] = .init(stage: lease.stage, task: task)
         localWork(active.count)
+    }
+
+    private func scheduleRetry(generation mine: Int) async throws {
+        guard !retired, !suspended, !schedulingPaused, generation == mine,
+              visible || backgroundOpportunities > 0, let context else { return }
+        let date = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow())
+        guard !retired, !suspended, generation == mine, self.context?.binding.id == context.binding.id else { return }
+        guard let date else {
+            retryWake?.task.cancel()
+            retryWake = nil
+            return
+        }
+        if let wake = retryWake, wake.date == date, !wake.task.isCancelled { return }
+        retryWake?.task.cancel()
+        let id = UUID(), sleep = retrySleep
+        let delay = max(0, date.timeIntervalSince(retryNow()))
+        let task = Task {
+            defer { if retryWake?.id == id { retryWake = nil } }
+            do { try await sleep(.seconds(delay)) } catch { return }
+            guard !Task.isCancelled, !retired, !suspended, generation == mine,
+                  self.context?.binding.id == context.binding.id else { return }
+            if retryWake?.id == id { retryWake = nil }
+            drive()
+        }
+        retryWake = .init(id: id, date: date, task: task)
     }
 
     private func prepare(_ operation: BackupStore.Operation, lease: BackupStore.Lease,
@@ -527,6 +584,7 @@ final class BackupCoordinator {
                     guard !retired, visible, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     try await sync.synchronize(context)
+                    if retryAttempts.isEmpty { recovered() }
                     drive()
                 } catch {
                     if Task.isCancelled { return }
@@ -553,6 +611,7 @@ final class BackupCoordinator {
         guard let context else { return }
         schedulingPaused = true
         driver?.cancel()
+        retryWake?.task.cancel()
         for (id, work) in active {
             if let ids, let operation = try await store.operation(id), !ids.contains(operation.itemID) { continue }
             work.task.cancel()
@@ -599,6 +658,7 @@ final class BackupCoordinator {
         schedulingPaused = true
         generation &+= 1
         driver?.cancel()
+        retryWake?.task.cancel()
         discovery?.task.cancel()
         resultSync.retire()
         for work in active.values { work.task.cancel() }
@@ -608,6 +668,7 @@ final class BackupCoordinator {
         retire()
         await driver?.value
         await discovery?.task.value
+        await retryWake?.task.value
         await resultSync.stopAndWait()
         let tasks = active.values.map(\.task)
         for task in tasks { await task.value }
@@ -619,6 +680,7 @@ final class BackupCoordinator {
         suspended = true
         generation &+= 1
         driver?.cancel()
+        retryWake?.task.cancel()
         discovery?.task.cancel()
         resultSync.retire()
         for work in active.values { work.task.cancel() }
@@ -628,11 +690,13 @@ final class BackupCoordinator {
         suspend()
         await driver?.value
         await discovery?.task.value
+        await retryWake?.task.value
         await resultSync.stopAndWait()
         let tasks = active.values.map(\.task)
         for task in tasks { await task.value }
         driver = nil
         discovery = nil
+        retryWake = nil
         try await drainForegroundAttempts()
     }
 

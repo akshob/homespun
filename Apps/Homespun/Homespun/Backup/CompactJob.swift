@@ -139,6 +139,7 @@ final class CompactJob {
     @ObservationIgnored private var pausedIDs = Set<UUID>()
     private(set) var pausedCount = 0
     private(set) var queueProblem: String?
+    private(set) var waitingForServer = false
     private(set) var queueLoaded = false
     private(set) var remoteCount = 0
     private(set) var hasRemoteWork = false
@@ -155,12 +156,14 @@ final class CompactJob {
     var canAdmitOffline: Bool { coordinator.context.map { settings.matchesBackupBinding($0.binding) } ?? false }
 
     init(settings: AppSettings, ledger: CompactLedger = CompactLedger(), compactor: (any Compacting)? = nil,
-         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retrySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retryNow: @escaping @Sendable () -> Date = { Date() }) {
         self.settings = settings
         self.ledger = ledger
         suppliedCompactor = compactor
         coordinator = BackupCoordinator(store: ledger.store, photos: settings.photos, namespace: ledger.namespace,
-                                        discoverySleep: discoverySleep)
+                                        discoverySleep: discoverySleep, retrySleep: retrySleep, retryNow: retryNow)
         coordinator.changed = { [weak self] ids in self?.project(ids) }
         coordinator.admitted = { [weak self] ids, bindingID in
             guard let self, !self.retired, !self.suspended, let origin = self.activeOrigin,
@@ -185,6 +188,7 @@ final class CompactJob {
             }
         }
         coordinator.failed = { [weak self] error in self?.showQueueProblem(error) }
+        coordinator.recovered = { [weak self] in self?.queueRecovered() }
         coordinator.notifyReady = { [weak self] context in
             guard let self, !self.settings.isDemo, !self.retired, !self.suspended else { return false }
             return try await BackupReadyAlerts.post(context: context, ledger: self.ledger, photos: self.settings.photos,
@@ -198,7 +202,17 @@ final class CompactJob {
         if settings.needsBackupUpdate, let failure = error as? ServerClient.Failure,
            failure.status == 404 || failure.status == 405 { queueProblem = nil; return }
         if AppSettings.isCancellation(error) { return }
+        if ServerClient.isTransient(error) {
+            waitingForServer = true
+            return
+        }
         queueProblem = error.localizedDescription
+    }
+
+    func queueRecovered() {
+        guard !retired, !suspended else { return }
+        waitingForServer = false
+        queueProblem = nil
     }
 
     private func project(_ ids: Set<UUID>) {
@@ -451,6 +465,7 @@ final class CompactJob {
 
     func refreshQueue() async {
         guard !retired, !suspended, suppliedCompactor == nil else { return }
+        queueProblem = nil
         guard !settings.needsBackupUpdate else { queueProblem = nil; return }
         let started = ContinuousClock.now
         let signpost = PerfMonitor.signposter.beginInterval("RefreshQueue", id: PerfMonitor.signposter.makeSignpostID())
@@ -569,6 +584,8 @@ final class CompactJob {
     }
 
     private func resetPresentationFacts() {
+        waitingForServer = false
+        queueProblem = nil
         let previous = compactInProgress
         compactInProgress = []
         pendingIDs = []

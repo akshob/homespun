@@ -141,6 +141,10 @@ Ready items can be reviewed from Free Up while other backups continue. Confirmin
 for local backup work to stop; backups can be paused in Activity.
 Reopening the app restores saved queue history without counting earlier completions as a new
 backup or changing the last-backup date. Unfinished selections resume with their own progress.
+Temporary connection failures leave selections saved and retry with backoff while the app is
+active, showing a neutral “Waiting for…” message rather than Needs Attention. Successful
+reconnection clears the queue notice; Try Again clears it before rechecking. Persistent processing,
+identity and storage problems still need attention.
 
 Videos play in the item viewer, with Play/Pause and a position slider below the picture.
 The viewer zooms over the whole app from the tapped thumbnail, without changing the tabs or

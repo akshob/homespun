@@ -131,6 +131,8 @@ import UIKit
         private let delegatesMotion: Bool
         private let chunkLimit: Int64?
         private let appendBarrier: OneShotBarrier?
+        private var appendFailure: URLError.Code?
+        private var changesFailure: URLError.Code?
         private var released: Bool
         private(set) var held = 0
         private(set) var verified: [BackupAPI.Version] = []
@@ -139,6 +141,7 @@ import UIKit
 
         init(_ base: any BackupRemote, delaysReady: Bool = false, delegatesMotion: Bool = false,
              chunkLimit: Int64? = nil, appendBarrier: OneShotBarrier? = nil,
+             appendFailure: URLError.Code? = nil,
              beforeVerify: @escaping @Sendable (BackupAPI.Version) async -> Void = { _ in }) {
             self.base = base
             baseURL = base.baseURL
@@ -146,6 +149,7 @@ import UIKit
             self.delegatesMotion = delegatesMotion
             self.chunkLimit = chunkLimit
             self.appendBarrier = appendBarrier
+            self.appendFailure = appendFailure
             self.beforeVerify = beforeVerify
         }
 
@@ -160,7 +164,12 @@ import UIKit
         }
 
         func release() { released = true }
+        func failNextChanges(_ code: URLError.Code) { changesFailure = code }
         func changes(after cursor: Int64, epoch: String) async throws -> BackupAPI.Changes {
+            if let code = changesFailure {
+                changesFailure = nil
+                throw URLError(code)
+            }
             var page = try await base.changes(after: cursor, epoch: epoch)
             if !released, page.changes.contains(where: { $0.receipt.compact == .ready }) {
                 held += 1
@@ -190,6 +199,10 @@ import UIKit
         func append(_ bytes: Data, uploadID: UUID, offset: Int64) async throws -> Int64 {
             await appendBarrier?.pause()
             try Task.checkCancellation()
+            if let code = appendFailure {
+                appendFailure = nil
+                throw URLError(code)
+            }
             let next = try await base.append(bytes, uploadID: uploadID, offset: offset)
             appends.append((uploadID, offset, bytes.count))
             return next
@@ -703,6 +716,87 @@ import UIKit
         await controller.stopAndWait()
         try await job.ledger.store.close()
         #expect(await clock.waiting == 0)
+    }
+
+    private final class RetryTime: Sendable {
+        private let date = Mutex(Date())
+        func now() -> Date { date.withLock { $0 } }
+        func advance() { date.withLock { $0 = $0.addingTimeInterval(301) } }
+    }
+
+    @Test(arguments: [URLError.Code.networkConnectionLost, .notConnectedToInternet, .timedOut,
+                      .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed])
+    func transientUploadFailuresWaitAndResumeWithoutAnotherTrigger(_ code: URLError.Code) async throws {
+        let fixture = try await Fixture.make(), clock = DiscoveryClock(), time = RetryTime()
+        let settings = AppSettings(defaults: fixture.session.defaults, photos: fixture.session.library,
+            tokens: fixture.session.tokens, session: fixture.session.server.clientSession, isDemo: true)
+        let job = CompactJob(settings: settings, ledger: fixture.ledger,
+            retrySleep: { try await clock.sleep($0) }, retryNow: { time.now() })
+        do {
+            let client = try await fixture.pairedClient()
+            try settings.finishPairing(serverURL: DemoServer.baseURL,
+                response: .init(deviceID: "demo", token: client.token!, server: DemoServer.info),
+                pins: .init(pins: [DemoServer.fingerprint], source: "demo"))
+            var context = try await settings.backupContext(store: job.ledger.store, namespace: job.ledger.namespace)
+            context.remote = ControlledRemote(context.remote, appendFailure: code)
+            let policy = try await settings.backupSpacePolicy(store: job.ledger.store)
+            try await job.coordinator.activate(context, policy: policy)
+            try await eventually { job.queueLoaded }
+            job.setVisible(true)
+            let photo = try sample(fixture.session.library, "photo")
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await eventually {
+                let waiting = await clock.waiting
+                return job.waitingForServer && !job.isRunning && waiting == 1
+            }
+            #expect(job.queueProblem == nil && job.hasPendingWork)
+            let operation = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first)
+            #expect(!operation.attention && operation.notBefore != nil && operation.lease == nil)
+            #expect(await clock.intervals == [.seconds(5)])
+            time.advance()
+            #expect(await clock.advance())
+            try await eventually { job.states[photo.id]?.phase == .saved && !job.waitingForServer }
+            #expect(job.queueProblem == nil)
+            await job.stopAndWait()
+            try await job.ledger.store.close()
+        } catch {
+            await job.stopAndWait()
+            try? await job.ledger.store.close()
+            throw error
+        }
+        #expect(await clock.waiting == 0)
+    }
+
+    @Test func queueReconciliationClearsProblemsOnSuccessAndTryAgainButKeepsRealFailuresRed() async throws {
+        try await withAdmissionJob { _, job, context in
+            var controlled = context
+            let remote = ControlledRemote(context.remote)
+            controlled.remote = remote
+            // The context has the same binding; use a fresh coordinator to install this remote.
+            let other = CompactJob(settings: job.settings, ledger: job.ledger)
+            do {
+                let policy = try await job.settings.backupSpacePolicy(store: job.ledger.store)
+                try await other.coordinator.activate(controlled, policy: policy)
+                await remote.failNextChanges(.networkConnectionLost)
+                await other.refreshQueue()
+                #expect(other.waitingForServer && other.queueProblem == nil)
+                await other.refreshQueue()
+                #expect(!other.waitingForServer && other.queueProblem == nil)
+                other.showQueueProblem(BackupStageFailure.blocked("A persistent processing failure"))
+                #expect(other.queueProblem == "A persistent processing failure")
+                await remote.failNextChanges(.notConnectedToInternet)
+                await other.refreshQueue()
+                #expect(other.queueProblem == nil && other.waitingForServer, "Try Again clears the old red banner immediately")
+                await other.refreshQueue()
+                #expect(other.queueProblem == nil && !other.waitingForServer)
+                other.showQueueProblem(ServerClient.Failure(status: 500, message: "Persistent failure"))
+                #expect(other.queueProblem == "Persistent failure" && !other.waitingForServer)
+                await other.stopAndWait()
+            } catch {
+                await other.stopAndWait()
+                throw error
+            }
+        }
     }
 
     @Test func retainedGridFactNotifiesWithoutAPhaseChangeAndClearsAcrossBindingLifetime() async throws {

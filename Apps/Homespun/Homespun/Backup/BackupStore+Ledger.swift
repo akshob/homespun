@@ -101,7 +101,8 @@ extension BackupStore {
         }
     }
 
-    func deviceRunnable(_ stage: Stage, binding: Binding, namespace: String, limit: Int = 200) throws -> [Operation] {
+    func deviceRunnable(_ stage: Stage, binding: Binding, namespace: String, limit: Int = 200,
+                        now: Date = Date()) throws -> [Operation] {
         guard (1...1_000).contains(limit) else { throw Failure.missingOperation }
         let predicate: String
         switch stage {
@@ -137,8 +138,30 @@ extension BackupStore {
                 AND (json_extract(CAST(o.body AS TEXT),'$.notBefore') IS NULL
                      OR json_extract(CAST(o.body AS TEXT),'$.notBefore') <= ?)
                 ORDER BY o.rowid LIMIT ?
-                """, [.text(namespace), .text(binding.id.uuidString), .real(Date().timeIntervalSinceReferenceDate),
+                """, [.text(namespace), .text(binding.id.uuidString), .real(now.timeIntervalSinceReferenceDate),
                        .integer(Int64(limit))]).map { try Self.decode(Operation.self, $0.blob("body")) }
+        }
+    }
+
+    func nextDeviceRetry(binding: Binding, namespace: String, now: Date) throws -> Date? {
+        try readState { connection in
+            let row = try connection.rows("""
+                SELECT min(json_extract(CAST(o.body AS TEXT),'$.notBefore')) AS retry_at
+                FROM operations o JOIN lineages l ON l.current_operation = o.id
+                JOIN bindings b ON b.id = o.binding
+                WHERE l.namespace = ? AND o.binding = ? AND b.retired = 0 AND o.desired = 'active'
+                AND json_extract(CAST(o.body AS TEXT),'$.lease') IS NULL
+                AND coalesce(json_extract(CAST(o.body AS TEXT),'$.attention'),0) = 0
+                AND json_extract(CAST(o.body AS TEXT),'$.notBefore') > ?
+                AND (o.backup IN ('selected','uploading','verifying')
+                     OR (json_extract(CAST(o.body AS TEXT),'$.compact') = 'ready'
+                         AND o.delivery != 'imported_verified'))
+                """, [.text(namespace), .text(binding.id.uuidString), .real(now.timeIntervalSinceReferenceDate)]).first
+            switch row?.values["retry_at"] {
+            case .real(let value): return Date(timeIntervalSinceReferenceDate: value)
+            case .integer(let value): return Date(timeIntervalSinceReferenceDate: Double(value))
+            default: return nil
+            }
         }
     }
 

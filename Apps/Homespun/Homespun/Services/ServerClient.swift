@@ -89,6 +89,16 @@ struct ServerClient: Sendable {
                 .secureConnectionFailed].contains(error.code)
     }
 
+    static func isTransient(_ error: any Error) -> Bool {
+        if isConnectionFailure(error) { return true }
+        if let error = error as? URLError {
+            return [.notConnectedToInternet, .internationalRoamingOff, .dataNotAllowed, .callIsActive,
+                    .cannotLoadFromNetwork, .backgroundSessionWasDisconnected].contains(error.code)
+        }
+        if let error = error as? Failure { return [408, 429, 502, 503, 504].contains(error.status) }
+        return false
+    }
+
     private func retarget(_ request: URLRequest, to url: URL) throws -> URLRequest {
         guard let original = request.url, var components = URLComponents(url: original, resolvingAgainstBaseURL: false),
               let destination = URLComponents(url: url, resolvingAgainstBaseURL: false), destination.scheme == "https" else {

@@ -476,7 +476,8 @@ final class LibraryController {
         if case .checking(let message) = removal { inputs.removing = message }
         if job.isRunning || job.hasPendingWork || finishingBackups > 0 {
             let run = job.runProgress
-            let detail = job.isRunning ? (run.current?.name ?? "Preparing")
+            let detail = job.waitingForServer ? "Waiting for \(serverName)…"
+                : job.isRunning ? (run.current?.name ?? "Preparing")
                 : job.hasRemoteWork ? "Processing on \(serverName)"
                 : finishingBackups > 0 ? "Finishing compact copies" : "Waiting to continue"
             inputs.backingUp = (run.done, run.total, detail)
