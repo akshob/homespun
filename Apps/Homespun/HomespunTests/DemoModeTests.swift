@@ -452,6 +452,64 @@ import UIKit
     }
 
     @Test(arguments: [false, true])
+    func restoredQueueCountsOnlyResumedWorkAsThisLaunchsBackup(open: Bool) async throws {
+        try await withAdmissionJob { fixture, job, context in
+            let photos = Array(fixture.session.library.samples.filter { $0.kind == "photo" }.prefix(2))
+            try #require(photos.count == 2)
+            let journey = JourneyLog(defaults: job.settings.defaults, tips: false)
+            job.onRunFinished = { journey.backupFinished() }
+            #expect(await job.enqueue([photos[0].id]) == [photos[0].id])
+            try await job.runOpportunity()
+            try await job.runOpportunity()
+            try await eventually { job.states[photos[0].id]?.phase == .saved }
+            let lastBackup = try #require(journey.lastBackup)
+            if open {
+                _ = try await job.ledger.store.admit([photos[1].id], namespace: job.ledger.namespace,
+                    bindingID: context.binding.id, profile: .standard, compact: true)
+            }
+            await job.stopAndWait()
+            let resumed = CompactJob(settings: job.settings, ledger: job.ledger)
+            let controller = LibraryController(settings: job.settings, job: resumed,
+                premium: Premium(ownBuild: false, listens: false),
+                automatic: AutomaticMode(url: fixture.folder.appendingPathComponent("automatic.json"),
+                    photos: fixture.session.library, system: false),
+                copyFinder: CopyFinder(url: fixture.folder.appendingPathComponent("finder.json"),
+                    photos: fixture.session.library))
+            var finishes = 0
+            let finished = resumed.onRunFinished
+            resumed.onRunFinished = { finishes += 1; finished?() }
+            do {
+                await resumed.refreshQueue()
+                try await eventually { resumed.queueLoaded }
+                #expect(finishes == 0 && controller.journey.lastBackup == lastBackup)
+                #expect(resumed.runProgress.total == (open ? 1 : 0) && resumed.runProgress.done == 0)
+                #expect(resumed.states[photos[0].id]?.phase == .saved)
+                #expect((controller.accessoryInputs.backingUp != nil) == open)
+                if open {
+                    try await resumed.runOpportunity()
+                    try await resumed.runOpportunity()
+                    try await eventually { resumed.states[photos[1].id]?.phase == .saved && finishes == 1 }
+                    #expect(resumed.runProgress.total == 1 && resumed.runProgress.done == 1)
+                }
+                await controller.stopAndWait()
+            } catch {
+                await controller.stopAndWait()
+                throw error
+            }
+        }
+    }
+
+    @Test func aFinishCallbackSuspendedBeforeItsTaskStartsDoesNotLeaveTheAccessoryRunning() async throws {
+        let fixture = try await Fixture.make()
+        let model = AppModel(demo: fixture.session, premium: Premium(ownBuild: false, listens: false))
+        model.job.onRunFinished?()
+        await model.library.suspendAndWait()
+        await Task.yield()
+        #expect(model.library.accessoryInputs.backingUp == nil)
+        await model.library.stopAndWait()
+    }
+
+    @Test(arguments: [false, true])
     func requestedCoverageDrainsNilAndNeverProjectedSupersededAdmissions(superseded: Bool) async throws {
         try await withAdmissionJob { fixture, job, context in
             var id = UUID()

@@ -110,6 +110,7 @@ final class CompactJob {
     /// When the current run started, and its items in order (kept until the next run starts).
     private(set) var runStarted: Date?
     private var runIDs: [UUID] = []
+    @ObservationIgnored private var runOperations = Set<UUID>()
     private var compactIDs: [UUID: String] = [:]
     /// Finished runs are recorded here for Activity › History.
     var history: RunHistory?
@@ -166,6 +167,12 @@ final class CompactJob {
                   let binding = self.coordinator.context?.binding, binding.id == bindingID,
                   binding.origin == origin else { return }
             for id in ids { self.admissionSeeds[id] = UUID() }
+            if self.pendingIDs.isEmpty, !self.isRunning, self.runProgress.done == self.runProgress.total {
+                self.runIDs = []
+                self.runOperations = []
+                self.runProgress = RunProgress()
+                self.runStarted = Date()
+            }
             self.refreshPending()
         }
         coordinator.progress = { [weak self] id, message in self?.stageProgress(id, message: message) }
@@ -290,7 +297,7 @@ final class CompactJob {
                 compactInProgress.remove(operation.itemID)
                 if let index = positions[oldID] {
                     let old = items[index].state, superseded = State.notYet("An earlier request is preserved; a newer selection owns this item.")
-                    updateProgress(&progress, old: old, new: superseded)
+                    if runOperations.contains(oldID) { updateProgress(&progress, old: old, new: superseded) }
                     items[index].state = superseded
                 }
             }
@@ -311,16 +318,22 @@ final class CompactJob {
             if inProgress { compactInProgress.insert(operation.itemID) }
             else { compactInProgress.remove(operation.itemID) }
             let previous = positions[operation.id].map { items[$0].state }
+            let joinsRun = !runOperations.contains(operation.id)
+                && (!state.isFinished || queueLoaded && previous == nil || admissionSeeds[operation.id] != nil)
+            if joinsRun { runOperations.insert(operation.id) }
             let index: Int
             if let old = positions[operation.id] {
                 index = old
                 let before = items[index].state
-                updateProgress(&progress, old: before, new: state)
+                if runOperations.contains(operation.id) {
+                    if joinsRun { runIDs.append(items[index].id) }
+                    updateProgress(&progress, old: joinsRun ? nil : before, new: state)
+                }
                 items[index].state = state
                 states[operation.itemID] = state
                 if before.phase != state.phase || wasCompactInProgress != inProgress {
                     noteChange(operation.itemID, state)
-                    if before.phase != state.phase, state.phase == .saved { terminal = true }
+                    if before.phase != state.phase, state.phase == .saved, runOperations.contains(operation.id) { terminal = true }
                 }
             } else {
                 let description = descriptions[operation.itemID]
@@ -330,12 +343,14 @@ final class CompactJob {
                                 backUpOnly: !operation.wantsCompact)
                 index = items.count
                 items.append(item)
-                runIDs.append(item.id)
-                updateProgress(&progress, old: nil, new: state)
+                if joinsRun {
+                    runIDs.append(item.id)
+                    updateProgress(&progress, old: nil, new: state)
+                }
                 positions[operation.id] = index
                 states[operation.itemID] = state
                 noteChange(operation.itemID, state)
-                if state.phase == .saved { terminal = true }
+                if state.phase == .saved, joinsRun { terminal = true }
             }
             if state.isFinished, previous?.isFinished != true, previous != nil || queueLoaded {
                 RenderProbe.count("job.finished")
@@ -358,7 +373,7 @@ final class CompactJob {
         if hasRemoteWork != !remoteIDs.isEmpty { hasRemoteWork = !remoteIDs.isEmpty }
         retainedCount = retainedIDs.count
         pausedCount = pausedIDs.count
-        progress.total = items.count
+        progress.total = runOperations.count
         runProgress = progress
         refreshPending()
         if isRunning, !settings.isDemo {

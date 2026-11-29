@@ -188,12 +188,14 @@ final class LibraryController {
             self.scheduleRefreshGrid()
         }
         job.onRunFinished = { [weak self] in
-            self?.finishingBackups += 1
+            guard let self, !self.retired, !self.suspended else { return }
+            self.finishingBackups += 1
             Task { [weak self] in
-                guard let self, self.admit() else { return }
+                guard let self else { return }
+                defer { self.finishingBackups = max(0, self.finishingBackups - 1) }
+                guard self.admit() else { return }
                 defer { self.finishedOperation() }
                 await self.jobFinished()
-                self.finishingBackups -= 1
                 if !self.settings.isDemo { await Telemetry.shared.flush() }
             }
         }
