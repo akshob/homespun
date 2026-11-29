@@ -193,10 +193,13 @@ final class LibraryController {
             self.finishingBackups += 1
             Task { [weak self] in
                 guard let self else { return }
-                defer { self.finishingBackups = max(0, self.finishingBackups - 1) }
-                guard self.admit() else { return }
+                guard self.admit() else {
+                    self.finishingBackups = max(0, self.finishingBackups - 1)
+                    return
+                }
                 defer { self.finishedOperation() }
                 await self.jobFinished()
+                self.finishingBackups = max(0, self.finishingBackups - 1)
                 if !self.settings.isDemo { await Telemetry.shared.flush() }
             }
         }

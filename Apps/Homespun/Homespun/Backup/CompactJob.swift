@@ -301,7 +301,19 @@ final class CompactJob {
             Dictionary(Self.prepare(unknown, trigger: .manual, backUpOnly: [], photos: photos).map { ($0.assetIdentifier, $0) },
                        uniquingKeysWith: { first, _ in first })
         }.value
+        var compactBytes: [UUID: Int] = [:]
+        var triggers: [UUID: RunHistory.Trigger] = [:]
+        for operation in current {
+            if operation.delivery == .importedVerified,
+               let intent = try await ledger.store.importIntent(operation.id) {
+                compactBytes[operation.id] = intent.expected.reduce(0) { $0 + $1.size }
+            }
+            if positions[operation.id] == nil {
+                triggers[operation.id] = try await ledger.store.admissionInformation(operation.id)?.trigger ?? .manual
+            }
+        }
         guard !retired else { return }
+        // Admissions can reset the run while store reads suspend. Apply one page without yielding.
         var progress = runProgress
         var terminal = false
         for operation in current {
@@ -319,8 +331,8 @@ final class CompactJob {
             currentOperationByItem[operation.itemID] = operation.id
             projected[operation.id] = operation
             var state = Self.project(operation, kept: kept.contains(operation.itemID))
-            if case .saved(let original, _) = state, let intent = try await ledger.store.importIntent(operation.id) {
-                state = .saved(originalBytes: original, compactBytes: intent.expected.reduce(0) { $0 + $1.size })
+            if case .saved(let original, _) = state, let bytes = compactBytes[operation.id] {
+                state = .saved(originalBytes: original, compactBytes: bytes)
             }
             guard !retired else { return }
             pendingIDs.remove(operation.id)
@@ -354,7 +366,7 @@ final class CompactJob {
                 let description = descriptions[operation.itemID]
                 let item = Item(assetIdentifier: operation.itemID, name: description?.name ?? "Item",
                                 symbol: description?.symbol ?? "photo", state: state,
-                                trigger: try await ledger.store.admissionInformation(operation.id)?.trigger ?? .manual,
+                                trigger: triggers[operation.id] ?? .manual,
                                 backUpOnly: !operation.wantsCompact)
                 index = items.count
                 items.append(item)
@@ -367,7 +379,8 @@ final class CompactJob {
                 noteChange(operation.itemID, state)
                 if state.phase == .saved, joinsRun { terminal = true }
             }
-            if state.isFinished, previous?.isFinished != true, previous != nil || queueLoaded {
+            if state.isFinished, previous?.isFinished != true,
+               previous != nil || queueLoaded || admissionSeeds[operation.id] != nil {
                 RenderProbe.count("job.finished")
             }
             retainedIDs.remove(operation.id); remoteIDs.remove(operation.id); pausedIDs.remove(operation.id)
