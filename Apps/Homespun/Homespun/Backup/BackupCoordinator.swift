@@ -784,7 +784,10 @@ final class BackupCoordinator {
                     drive()
                     await driver?.value
                     let work = active.values.map(\.task)
-                    if work.isEmpty { break }
+                    if work.isEmpty {
+                        if driver != nil { continue }
+                        break
+                    }
                     for task in work { await task.value }
                 } while !Task.isCancelled
             } onCancel: {

@@ -806,30 +806,40 @@ import UIKit
         }
     }
 
-    @Test func workAdmittedWhileTheDriverChecksItsRetryDeadlineGetsAnotherDrive() async throws {
+    @Test(arguments: [false, true])
+    func workAdmittedWhileTheDriverChecksItsRetryDeadlineGetsAnotherDrive(foreground: Bool) async throws {
         try await withAdmissionJob { fixture, job, context in
             let clock = DiscoveryClock(), idle = OneShotBarrier()
             let coordinator = BackupCoordinator(store: job.ledger.store, photos: fixture.session.library,
                 namespace: job.ledger.namespace, discoverySleep: { try await clock.sleep($0) })
+            var opportunity: Task<Void, Error>?
             do {
                 let policy = try await job.settings.backupSpacePolicy(store: job.ledger.store)
                 try await coordinator.activate(context, policy: policy)
                 coordinator.driverIdleGate = { await idle.pause() }
-                coordinator.setVisible(true)
+                if foreground { coordinator.setVisible(true) }
+                else { opportunity = Task { try await coordinator.runOpportunity() } }
                 try await eventually { await idle.arrivals == 1 }
                 let photo = try sample(fixture.session.library, "photo")
                 let batch = try await coordinator.admit([photo.id], compact: true, trigger: .manual)
                 let id = try #require(batch.operationIDs.first)
-                try await eventually { await clock.waiting == 1 }
+                if foreground { try await eventually { await clock.waiting == 1 } }
                 #expect(try await job.ledger.store.operation(id)?.backup == .selected)
                 coordinator.driverIdleGate = nil
                 await idle.release()
                 // Discovery remains held: only the pending drive can start the admitted upload.
-                try await eventually { try await job.ledger.store.operation(id)?.backup == .retained }
+                if let opportunity {
+                    try await opportunity.value
+                    #expect(try await job.ledger.store.operation(id)?.backup == .retained)
+                } else {
+                    try await eventually { try await job.ledger.store.operation(id)?.backup == .retained }
+                }
                 try await coordinator.stopAndWait()
             } catch {
+                opportunity?.cancel()
                 await idle.release()
                 try? await coordinator.stopAndWait()
+                _ = try? await opportunity?.value
                 throw error
             }
             #expect(await clock.waiting == 0)
