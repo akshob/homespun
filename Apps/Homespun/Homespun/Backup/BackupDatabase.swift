@@ -42,25 +42,6 @@ final class BackupDatabase: Sendable {
             return value
         }
 
-        struct IndexedRow {
-            let values: [Value]
-
-            func text(_ column: Int) throws -> String {
-                guard case .text(let value) = values[column] else { throw Failure.invalidValue }
-                return value
-            }
-
-            func integer(_ column: Int) throws -> Int64 {
-                guard case .integer(let value) = values[column] else { throw Failure.invalidValue }
-                return value
-            }
-
-            func blob(_ column: Int) throws -> Data {
-                guard case .blob(let value) = values[column] else { throw Failure.invalidValue }
-                return value
-            }
-        }
-
         func integer(_ key: String) throws -> Int64 {
             guard let raw = values[key], case .integer(let value) = raw else { throw Failure.invalidValue }
             return value
@@ -68,6 +49,25 @@ final class BackupDatabase: Sendable {
 
         func blob(_ key: String) throws -> Data {
             guard let raw = values[key], case .blob(let value) = raw else { throw Failure.invalidValue }
+            return value
+        }
+    }
+
+    struct IndexedRow {
+        let values: [Value]
+
+        func text(_ column: Int) throws -> String {
+            guard case .text(let value) = values[column] else { throw Failure.invalidValue }
+            return value
+        }
+
+        func integer(_ column: Int) throws -> Int64 {
+            guard case .integer(let value) = values[column] else { throw Failure.invalidValue }
+            return value
+        }
+
+        func blob(_ column: Int) throws -> Data {
+            guard case .blob(let value) = values[column] else { throw Failure.invalidValue }
             return value
         }
     }
