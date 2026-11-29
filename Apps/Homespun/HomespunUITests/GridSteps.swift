@@ -185,7 +185,9 @@ extension XCUIApplication {
         let frame = control.frame
         if frame.height > 0, (1.6...3.0).contains(frame.width / frame.height),
            let value = control.value as? String, value == "0" || value == "1" {
-            control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.22 : 0.78, dy: 0.5)).tap()
+            let start = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.22 : 0.78, dy: 0.5))
+            let end = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.78 : 0.22, dy: 0.5))
+            start.press(forDuration: 0.1, thenDragTo: end)
         } else {
             control.tap()
         }
