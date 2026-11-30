@@ -203,7 +203,8 @@ and skipped, and late results are discarded. Every `duoctl` subprocess is bounde
 display/angle reads retry once. Hinge changes skip an already-correct angle/screen, otherwise sweep
 and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
-Every Duo lane warms the helper and CoreDevice with `duoctl state` before tests. Initial opening gets
+Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
+Initial opening gets
 two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
 display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.
 Duo recovery events (`duo.hinge-retry`, `call-timeout`, `rotate-retry`, `open-retry`, `reboot`,

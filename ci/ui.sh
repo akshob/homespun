@@ -44,7 +44,7 @@ cleanup() {
 }
 trap cleanup EXIT
 [[ -z ${SERVERLESS:-} ]] && timed simulator.privacy xcrun simctl privacy $SIM grant photos photos.homespun.app.dev
-if [[ $TYPE == iPhone-Duo ]]; then
+if [[ $TYPE == iPhone-Duo && ( -n $POSE || -n ${DUO_POSES:-} ) ]]; then
     export NAME DUOCTL_EVENTS=$RESULTS/$NAME-timing.tsv
     source ${0:A:h}/duo-poses.sh
     prepare_duo_simulator || exit 1
