@@ -165,7 +165,7 @@ final class BackupSmoothnessUITests: XCTestCase {
             // items; a final filter census proves all selected items have verified, finished copies.
             if tab == "Activity", now.isEmpty, remote.isEmpty,
                lines.contains(where: { $0.contains("identifier: 'activity.run'") }) {
-                showTab("Library", app)
+                guard showTab("Library", app) else { continue }
                 tab = "Library"
                 finalCounts = filterCounts(app)
                 timeline.append(String(format: "%.3f completion census: ", Date().timeIntervalSince(started)) + "\(finalCounts)")
@@ -183,8 +183,8 @@ final class BackupSmoothnessUITests: XCTestCase {
                 nextTabChange = Date().addingTimeInterval(5)
             }
             if observed >= nextTabChange {
-                tab = tab == "Library" ? "Activity" : "Library"
-                showTab(tab, app)
+                let target = tab == "Library" ? "Activity" : "Library"
+                if showTab(target, app) { tab = target }
                 nextTabChange = Date().addingTimeInterval(5)
             }
             let untilNextSample = 0.5 - Date().timeIntervalSince(tickStarted)
@@ -239,13 +239,28 @@ final class BackupSmoothnessUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    @MainActor private func showTab(_ title: String, _ app: XCUIApplication) {
-        let tab = app.tab(title)
-        guard wait(until: { tab.exists && tab.isHittable }, timeout: 10) else {
-            return XCTFail("The \(title) tab is not available during backup.")
+    @MainActor @discardableResult private func showTab(_ title: String, _ app: XCUIApplication) -> Bool {
+        func shown() -> Bool {
+            let tab = app.tab(title)
+            if tab.exists, tab.isSelected { return true }
+            let heading = app.screenTitle(title)
+            return heading.exists && app.isOnScreen(heading)
         }
-        if !tab.isSelected { tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-        XCTAssertTrue(wait(until: { app.tab(title).isSelected }, timeout: 10), "Could not open \(title) during backup.")
+        let deadline = Date().addingTimeInterval(20)
+        repeat {
+            if shown() { return true }
+            let tab = app.tab(title)
+            if tab.exists, tab.isHittable {
+                tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else if let list = app.contentLists.last {
+                // Reveal a minimised tab bar without an app-wide, screen-relative gesture.
+                list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                    .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)))
+            }
+            if wait(until: shown, timeout: 2) { return true }
+        } while Date() < deadline
+        XCTFail("Could not open \(title) during backup.")
+        return false
     }
 
     private static func firstNumber(_ text: String) -> Int? {
