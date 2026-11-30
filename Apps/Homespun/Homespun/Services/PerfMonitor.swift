@@ -188,7 +188,8 @@ final class PerfMonitor {
             let interval = now - last
             let snapshot = lastSnapshot > last
             for (name, span) in frameSpans {
-                let key = span.ready && last - span.started >= span.warmUp ? name : "\(name).start"
+                let ready = span.ready && (span.warmUp == 0 || last - span.started >= span.warmUp)
+                let key = ready ? name : "\(name).start"
                 frameTotals[key, default: FrameTotals()].add(interval, refresh: refresh, snapshot: snapshot)
                 if interval > refresh * 1.5 {
                     var intervals = hitchIntervals[key, default: []]

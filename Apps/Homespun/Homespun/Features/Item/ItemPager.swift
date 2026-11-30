@@ -407,6 +407,7 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
                 }
                 let from = self.collectionView.contentOffset.x
                 let to = self.layout.geometry.offset(of: self.index - 1)
+                let signpost = PerfMonitor.signposter.beginInterval("Autopage", id: PerfMonitor.signposter.makeSignpostID())
                 monitor.framesBegan("autopage")
                 await monitor.animate(seconds: 0.35) { fraction in
                     let eased = (1 - cos(fraction * .pi)) / 2
@@ -416,6 +417,7 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
                 // Include the page's title, toolbar and final layout in the measured interval.
                 await monitor.animate(seconds: 1.0 / 60) { _ in }
                 monitor.framesEnded("autopage")
+                PerfMonitor.signposter.endInterval("Autopage", signpost)
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             }
             monitor.note(["autopage": 1])
