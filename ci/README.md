@@ -202,6 +202,8 @@ and skipped, and late results are discarded. Every `duoctl` subprocess is bounde
 120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
 display/angle reads retry once. Hinge changes skip an already-correct angle/screen, otherwise sweep
 and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
+An unreadable angle is inferred only from an active panel; without either reading, no hinge change
+is sent rather than guessing a starting angle that could jump the hinge.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
 Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
 Initial opening gets

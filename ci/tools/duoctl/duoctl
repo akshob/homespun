@@ -223,7 +223,9 @@ def set_hinge(udid, degrees, duration=0):
     if current is not None and abs(current - degrees) <= 1 and matches(display):
         return
     if current is None:
-        current = 0 if display is not None and display.get("primary") else 180
+        if display is None:
+            raise DuoError("no display is active; cannot infer the hinge angle safely")
+        current = 0 if display.get("primary") else 180
     for attempt, sweep in enumerate((MIN_SWEEP_SECONDS, 1.0, 2.0)):
         check_request()
         if attempt:

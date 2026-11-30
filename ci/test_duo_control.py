@@ -77,6 +77,14 @@ class DisplayTransitionTests(unittest.TestCase):
             duoctl.set_hinge("synthetic-simulator", 180)
         helper.assert_called_once_with("synthetic-simulator", "hinge-sweep", 0, 180, duoctl.MIN_SWEEP_SECONDS)
 
+    def test_unreadable_angle_and_inactive_screen_never_send_a_guessed_sweep(self):
+        with patch.object(duoctl, "hinge_angle", return_value=None), \
+             patch.object(duoctl, "displays", return_value=[]), \
+             patch.object(duoctl, "helper", side_effect=AssertionError("unsafe guessed sweep")) as helper:
+            with self.assertRaisesRegex(duoctl.DuoError, "cannot infer the hinge angle safely"):
+                duoctl.set_hinge("synthetic-simulator", 180)
+        helper.assert_not_called()
+
     def test_slow_polls_get_at_least_four_checks_before_retrying(self):
         clock = [0.0]
         def display(_):
