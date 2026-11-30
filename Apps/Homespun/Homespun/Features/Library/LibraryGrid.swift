@@ -133,7 +133,30 @@ struct LibraryState: Equatable, Sendable {
         }
     }
 
-    private(set) var cells: [Cell] = []
+    /// Snapshots share storage; changing a badge copies one small page, not the whole library.
+    struct Cells: RandomAccessCollection, MutableCollection, Equatable, Sendable {
+        private var pages: [[Cell]]
+        let count: Int
+        var startIndex: Int { 0 }
+        var endIndex: Int { count }
+
+        init(_ cells: [Cell] = []) {
+            count = cells.count
+            pages = stride(from: 0, to: cells.count, by: 256).map {
+                Array(cells[$0..<Swift.min($0 + 256, cells.count)])
+            }
+        }
+
+        func index(after index: Int) -> Int { index + 1 }
+        func index(before index: Int) -> Int { index - 1 }
+
+        subscript(position: Int) -> Cell {
+            get { pages[position / 256][position % 256] }
+            set { pages[position / 256][position % 256] = newValue }
+        }
+    }
+
+    private(set) var cells = Cells()
     /// Where each cell is, so a grid cell finds its current state by id.
     private(set) var positions: [String: Int] = [:]
     private var counts: [Filter: Int] = [:]
@@ -144,7 +167,7 @@ struct LibraryState: Equatable, Sendable {
     private(set) var version = 0
 
     init(cells: [Cell] = []) {
-        self.cells = cells
+        self.cells = Cells(cells)
         reindex()
     }
 
@@ -218,7 +241,7 @@ struct LibraryState: Equatable, Sendable {
                                   checkingLegacy: checkingLegacy && recovering.contains(id) && legacy == nil))
             }
         }
-        self.cells = cells
+        self.cells = Cells(cells)
         self.backedUp = backedUp
         self.compactInProgress = compactInProgress
         reindex()
@@ -282,7 +305,7 @@ struct LibraryState: Equatable, Sendable {
     }
 
     func cells(_ filter: Filter) -> [Cell] {
-        filter == .all ? cells : cells.filter { $0.matches(filter) }
+        filter == .all ? Array(cells) : cells.filter { $0.matches(filter) }
     }
 
     func count(_ filter: Filter) -> Int { counts[filter] ?? 0 }
@@ -1042,7 +1065,7 @@ struct GridData: Sendable {
     init() {}
 
     init(state: LibraryState, filter: LibraryState.Filter, media: Set<String>?, months: [String: Int]) {
-        var cells = filter == .all ? state.cells : state.cells.filter { $0.matches(filter) }
+        var cells = filter == .all ? Array(state.cells) : state.cells.filter { $0.matches(filter) }
         if let media { cells = cells.filter { media.contains($0.id) } }
         var sections: [Section] = []
         var positions: [String: Int] = [:]

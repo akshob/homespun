@@ -2,6 +2,61 @@
 import Observation
 import UIKit
 
+@MainActor
+final class JobGridUpdates {
+    private let apply: ([String: CompactJob.State?], Set<String>) -> Void
+    private var pending: [String: CompactJob.State?] = [:]
+    private var compactInProgress = Set<String>()
+    private var last: ContinuousClock.Instant?
+    private var trailing: Task<Void, Never>?
+
+    init(apply: @escaping ([String: CompactJob.State?], Set<String>) -> Void) {
+        self.apply = apply
+    }
+
+    func submit(_ changes: [String: CompactJob.State?], compactInProgress: Set<String>) {
+        guard !changes.isEmpty else { return }
+        let terminal = changes.values.contains {
+            switch $0 {
+            case .waiting?, .working?, .processing?: false
+            default: true
+            }
+        }
+        // A saved item keeps its preceding badge until the verified ledger replaces it.
+        if terminal { flush() }
+        pending.merge(changes) { $1 }
+        self.compactInProgress = compactInProgress
+        let now = ContinuousClock.now
+        if terminal || last.map({ now >= $0.advanced(by: .milliseconds(250)) }) ?? true {
+            flush()
+        } else if trailing == nil, let last {
+            trailing = Task { [weak self] in
+                do { try await Task.sleep(until: last.advanced(by: .milliseconds(250)), clock: .continuous) }
+                catch { return }
+                self?.flush()
+            }
+        }
+    }
+
+    private func flush() {
+        trailing?.cancel()
+        trailing = nil
+        guard !pending.isEmpty else { return }
+        let changes = pending
+        pending = [:]
+        last = .now
+        apply(changes, compactInProgress)
+    }
+
+    func cancel() {
+        trailing?.cancel()
+        trailing = nil
+        pending = [:]
+        compactInProgress = []
+        last = nil
+    }
+}
+
 /// Observed by UIKit, not the Library's body. Keep intermediate changes if several arrive in
 /// one turn, so each delta is applied against the data it was built from.
 @MainActor @Observable

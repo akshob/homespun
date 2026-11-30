@@ -23,6 +23,7 @@ struct LibraryView: View, Equatable {
     /// What Back Up and Free Up Space would take from the selection (worked out off the main thread).
     @State private var selectionParts = SelectionParts()
     @State private var selectionBytes: (bytes: Int, exact: Bool)?
+    @State private var startingBackup = false
     @State private var sheet: Sheet?
     /// The grid's density: 2 (large), 4 (medium) or 6 (small) columns on an iPhone.
     @AppStorage("gridColumns") private var columns = 4
@@ -149,13 +150,14 @@ struct LibraryView: View, Equatable {
         let state = controller.library.state, filter = filter, months = controller.library.monthsSnapshot
         let ready = controller.loaded
         let kind = await controller.library.identifiers(media)
-        let old = data
-        let (new, change) = await Task.detached(priority: .userInitiated) { () -> (GridData, GridChange) in
+        let old = data, previousCounts = counts.snapshot
+        let (new, change, delta) = await Task.detached(priority: .userInitiated) { () -> (GridData, GridChange, SectionCounts.Delta) in
             let new = GridData(state: state, filter: filter, media: kind, months: months)
-            return (new, GridChange.between(old, new))
+            return (new, GridChange.between(old, new), SectionCounts.Delta(from: previousCounts, to: new))
         }.value
+        releaseInBackground(old)
         guard !Task.isCancelled else { return }
-        counts.update(new)
+        counts.apply(delta)
         store.apply(new, change: change)
         if ready {
             dataReady = true
@@ -403,7 +405,7 @@ struct LibraryView: View, Equatable {
                             .labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.glassProminent)
-                    .disabled(ids.isEmpty || controller.backUpBlockedReason != nil)
+                    .disabled(startingBackup || ids.isEmpty || controller.backUpBlockedReason != nil)
                     .accessibilityIdentifier("compact.selected")
                     .accessibilityHint(controller.backUpBlockedReason ?? "")
                 }
@@ -584,8 +586,14 @@ struct LibraryView: View, Equatable {
         else if ids.count > 200 || bytes > 5_000_000_000 {
             sheet = .backUp(ids)
         } else {
-            controller.backUp(ids)
+            guard !startingBackup else { return }
+            startingBackup = true
             endSelecting()
+            Task { @MainActor in
+                await Task.yield()
+                controller.backUp(ids)
+                startingBackup = false
+            }
         }
     }
 
@@ -628,32 +636,58 @@ struct LibraryView: View, Equatable {
 /// grid's structure so badge changes update the headers alone.
 @MainActor @Observable
 final class SectionCounts {
+    struct Snapshot: Sendable {
+        var open: [Int: Int]
+        var selectable: Set<String>
+    }
+
+    struct Delta: Sendable {
+        var snapshot: Snapshot
+        var changedSections: Set<Int>
+        var changed: Bool
+
+        init(from previous: Snapshot, to data: GridData) {
+            let open = Dictionary(data.sections.map { ($0.id, $0.open) }, uniquingKeysWith: { a, _ in a })
+            let selection = previous.selectable.symmetricDifference(data.selectable)
+            changed = previous.open != open || !selection.isEmpty
+            changedSections = Set(previous.open.keys).union(open.keys).filter { previous.open[$0] != open[$0] }
+            for id in selection {
+                guard let position = data.positions[id] else { continue }
+                var lower = 0, upper = data.sections.count
+                while lower < upper {
+                    let middle = (lower + upper) / 2
+                    if data.sections[middle].range.upperBound <= position { lower = middle + 1 }
+                    else { upper = middle }
+                }
+                if lower < data.sections.count, data.sections[lower].range.contains(position) {
+                    changedSections.insert(data.sections[lower].id)
+                }
+            }
+            snapshot = Snapshot(open: open, selectable: data.selectable)
+        }
+    }
+
     @ObservationIgnored private(set) var open: [Int: Int] = [:]
     @ObservationIgnored private(set) var selectable: Set<String> = []
     /// Bumped on every update, for the grid's headers.
     private(set) var version = 0
     @ObservationIgnored private(set) var changedSections = Set<Int>()
+    var snapshot: Snapshot { Snapshot(open: open, selectable: selectable) }
 
     func takeChangedSections() -> Set<Int> {
         defer { changedSections = [] }
         return changedSections
     }
 
-    func update(_ data: GridData) {
-        let new = Dictionary(data.sections.map { ($0.id, $0.open) }, uniquingKeysWith: { a, _ in a })
-        guard new != open || selectable != data.selectable else { return }
-        changedSections.formUnion(Set(open.keys).union(new.keys).filter { open[$0] != new[$0] })
-        let changedSelection = selectable.symmetricDifference(data.selectable)
-        for id in changedSelection {
-            if let position = data.positions[id], let section = data.sections.first(where: { $0.range.contains(position) }) {
-                changedSections.insert(section.id)
-            }
-        }
-        open = new
+    func apply(_ delta: Delta) {
+        guard delta.changed else { return releaseInBackground(delta) }
+        changedSections.formUnion(delta.changedSections)
+        let oldOpen = open
+        open = delta.snapshot.open
         let old = selectable
-        selectable = data.selectable
+        selectable = delta.snapshot.selectable
         version &+= 1
-        releaseInBackground(old)
+        releaseInBackground((oldOpen, old))
     }
 }
 
