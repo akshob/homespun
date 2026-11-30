@@ -2,6 +2,8 @@
 
 Every change is validated by GitHub Actions (`.github/workflows`), not by hand. Quick checks gate a
 pull request; the extended suite runs after the merge; everything runs every night.
+Flakes are recorded in the dedicated [CI flake ledger](https://github.com/akshob/homespun/issues/69)
+issue with their stable failure signature and workflow run ID, including tests rescued by retries.
 
 | Workflow | When | What |
 |---|---|---|
