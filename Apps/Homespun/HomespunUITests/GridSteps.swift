@@ -6,6 +6,20 @@ import XCTest
 extension XCUIApplication {
     @MainActor func launchWithFeatures() {
         launchEnvironment["HOMESPUN_RELEASE_FEATURES"] = "1"
+        launchForTesting()
+    }
+
+    @MainActor func launchForTesting() {
+        if ProcessInfo.processInfo.environment["HOMESPUN_ISOLATED_LOCAL"] == "1" {
+            precondition(ProcessInfo.processInfo.environment["HOMESPUN_DISCOVER_ONLY"] == "",
+                         "Isolated runs must disable discovery before launch.")
+            if let address = ProcessInfo.processInfo.environment["HOMESPUN_SERVER"], !address.isEmpty {
+                let url = URLComponents(string: address.contains("://") ? address : "https://\(address)")
+                precondition(url?.scheme == "https" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url?.host ?? "")
+                    && (8890...8899).contains(url?.port ?? 0), "Invalid isolated server before launch.")
+            }
+            launchEnvironment["HOMESPUN_DISCOVER_ONLY"] = ""
+        }
         launch()
     }
 
@@ -15,6 +29,11 @@ extension XCUIApplication {
     /// `shareAnalytics` answers the analytics page (asked once, after Ready); off by default.
     @MainActor func pair(address: String, code: String, shareAnalytics: Bool = false, file: StaticString = #filePath,
                          line: UInt = #line) {
+        if ProcessInfo.processInfo.environment["HOMESPUN_ISOLATED_LOCAL"] == "1" {
+            let url = URLComponents(string: address.contains("://") ? address : "https://\(address)")
+            precondition(url?.scheme == "https" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url?.host ?? "")
+                && (8890...8899).contains(url?.port ?? 0), "Isolated pairing must use an approved loopback port.")
+        }
         let connect = buttons["connect.open"]
         if connect.waitForExistence(timeout: 5) {
             connect.tap()

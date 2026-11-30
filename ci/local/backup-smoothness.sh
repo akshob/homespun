@@ -11,6 +11,7 @@ PORT=${2:-8890}
 [[ $PORT == 889[0-9] ]] || { print -u2 "Only ports 8890–8899 are allowed."; exit 2; }
 ROOT=${HOMESPUN_AGENT_SOURCE:-$BASE/src}
 DD=${HOMESPUN_AGENT_DD:-$BASE/dd}
+CLASS=${HOMESPUN_UI_CLASS:-BackupSmoothnessUITests}
 SERVER_BIN=$ROOT/.build/release/homespun-server
 SPECS=("$DD/Build/Products"/Homespun_*iphonesimulator*.xctestrun(N))
 (( ${#SPECS} == 1 )) || { print -u2 "Build-for-testing must produce exactly one simulator .xctestrun."; exit 2; }
@@ -136,13 +137,14 @@ xcrun simctl spawn "$SIM" log stream --level debug --style compact \
 cd "$ROOT/Apps/Homespun"
 # Xcode's retry option is a bare flag, and this build rejects -test-iterations 1.
 # Omitting BOTH repetition options means one execution, with no automatic retries.
-TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" \
+TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" \
 TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
+TEST_RUNNER_HOMESPUN_REMOVE=1 \
 TEST_RUNNER_HOMESPUN_SMOOTH_UPLOAD_PACING="${UPLOAD_PACING:-1048576,200}" \
     xcodebuild test-without-building -xctestrun "$SPEC" \
     -destination "id=$SIM" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
-    -only-testing:HomespunUITests/BackupSmoothnessUITests \
+    "-only-testing:HomespunUITests/$CLASS" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1100 -maximum-test-execution-time-allowance 1100 \
     > "$RESULT/xcodebuild.log" 2>&1 & TESTPID=$!

@@ -271,7 +271,7 @@ final class BackupSmoothnessUITests: XCTestCase {
     }
 
     private static func counts(_ label: String) -> (done: Int, total: Int)? {
-        guard let range = label.range(of: #"Backing up (\d[\d,]*) of (\d[\d,]*)"#, options: .regularExpression) else { return nil }
+        guard let range = label.range(of: #"(?:Backing up )?(\d[\d,]*) of (\d[\d,]*)"#, options: .regularExpression) else { return nil }
         let numbers = label[range].split(whereSeparator: { !$0.isNumber && $0 != "," }).compactMap {
             Int($0.replacingOccurrences(of: ",", with: ""))
         }

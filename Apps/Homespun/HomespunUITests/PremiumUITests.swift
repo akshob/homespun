@@ -12,7 +12,7 @@ final class PremiumUITests: XCTestCase {
         app.launchArguments = ["-onboardingComplete", "YES", "-hideTips", "-releaseFeatures", "NO",
                                "-freedBytes", "0", "-journey.sessions", "3", "-journey.setupSession", "1",
                                "-journey.getStartedClosed", "NO"]
-        app.launch()
+        app.launchForTesting()
         XCTAssertTrue(app.hasTab("Library"))
         app.openTab("Library")
 
