@@ -126,7 +126,7 @@ if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
         pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
             'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
         [[ $pid == <-> ]] || exit 2
-        xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 45s \
+        xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit 45s \
             --output "$RESULT/backup.trace" > "$RESULT/trace.log" 2>&1 &
         print "$!" > "$RESULT/trace-pid.txt"
         wait
