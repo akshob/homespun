@@ -221,7 +221,7 @@ struct LibraryView: View, Equatable {
         let empty = !store.isEmpty ? "" : controller.library.count == 0 ? "none"
             : filter == .notBackedUp && media == .all
                 ? "done.\(controller.serverName).\(controller.library.state.count(.needsAttention))" : "nothing.\(filter.rawValue)"
-        return [notice, empty, controller.job.status.problem?.title ?? "",
+        return [notice, empty, controller.job.backupHint ?? "",
                 settings.needsBackupUpdate && !settings.updateNoticeDismissed ? controller.updateMessage : "",
                 controller.showsRemoteNotice ? "remote" : "", controller.legacyNotice ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -249,7 +249,7 @@ struct LibraryView: View, Equatable {
             .padding(.horizontal)
             .accessibilityIdentifier("library.legacy")
         }
-        if controller.job.status.problem != nil, !settings.needsBackupUpdate {
+        if controller.job.backupHint != nil, !settings.needsBackupUpdate {
             Button { model.router.tab = .activity } label: {
                 Text("Backup needs attention · View").font(.footnote).foregroundStyle(Theme.secondaryLabel)
             }

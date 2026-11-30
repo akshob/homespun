@@ -83,6 +83,8 @@ final class CompactJob {
     private(set) var runProgress = RunProgress()
     private(set) var currentMessage = ""
     private(set) var status = BackupStatus()
+    /// The grid observes this coarse projection, not every progress tick of the run.
+    private(set) var backupHint: String?
     @ObservationIgnored private var statusDeadline: Task<Void, Never>?
     @ObservationIgnored private var transient: BackupStatusFacts.Transient?
     @ObservationIgnored private var statusProblem: BackupStatus.Problem?
@@ -307,6 +309,7 @@ final class CompactJob {
             current: current, transient: transient, problem: problem, preparing: preparing > 0,
             paused: isPaused, progressBlocked: allDeferred && activeLeases == 0), previous: status, now: now)
         status = derived.status
+        if backupHint != status.problem?.title { backupHint = status.problem?.title }
         statusDeadline?.cancel()
         var next = derived.nextDeadline
         if transient?.wait == .workingSpace, let since = spaceStalledSince, problem == nil {
@@ -748,6 +751,7 @@ final class CompactJob {
         runOperations = []
         runIDs = []
         status = BackupStatus()
+        backupHint = nil
         statusDeadline?.cancel()
         let previous = compactInProgress
         compactInProgress = []
