@@ -144,10 +144,16 @@ if [[ ${TRACE_QUEUE_ERRORS:-0} == 1 ]]; then
     # not an app-name process search (which could attach to somebody else's simulator).
     (
         while kill -0 "$TESTPID" 2>/dev/null; do
+            # Never attach during dyld/startup: XCTest needs the app's automation window.
+            # This selection control is resolved only after pairing and the initial filter census.
+            if ! grep -q 'Find the "compact.selected" Button' "$RESULT/xcodebuild.log"; then
+                sleep 0.5
+                continue
+            fi
             appPID=$(xcrun simctl spawn "$SIM" launchctl list | awk \
                 'index($3, "UIKitApplication:photos.homespun.app.dev[") == 1 && $1 ~ /^[0-9]+$/ {print $1}')
             if [[ $appPID == <-> ]]; then
-                PYTHONDONTWRITEBYTECODE=1 xcrun lldb --batch --attach-pid "$appPID" --source "$ROOT/ci/local/backup-smoothness.lldb" \
+                xcrun lldb --batch --attach-pid "$appPID" --source "$ROOT/ci/local/backup-smoothness.lldb" \
                     > "$RESULT/queue-error-backtrace.log" 2>&1 & tracePID=$!
                 print -r -- "$tracePID" > "$RESULT/trace-pid.txt"
                 wait "$tracePID"

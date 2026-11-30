@@ -31,7 +31,8 @@ This intentionally failing regression is opt-in, not added to the ordinary CI la
 Its status checks span the entire manual selection, including remote encoding and import.
 `TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
 `CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
-backup behaviour is changed. The normal run needs no debugger.
+backup behaviour is changed. It attaches only after pairing and selection, never during app
+startup. The normal run needs no debugger.
 The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial encoder backlog.
 The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
 `UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
