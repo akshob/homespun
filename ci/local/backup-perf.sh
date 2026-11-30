@@ -122,21 +122,23 @@ CODE=$("$SERVER_BIN" pair --minutes 60 | sed -n 's/^Pairing code: \([A-Z0-9-]*\)
 if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     (
         while ! grep -q "test11BackUpTwentyItemsWhileGridIsStill.*started" "$RESULT/ui.log" 2>/dev/null; do sleep 0.5; done
-        while ! grep -q 'Tap "compact.selected"' <(tail -n 150 "$RESULT/ui.log") 2>/dev/null; do sleep 0.1; done
-        pid=$(xcrun simctl spawn "$SIM" launchctl list | awk -v bundle="$BUNDLE" \
-            'index($3, "UIKitApplication:" bundle "[") == 1 && $1 ~ /^[0-9]+$/ {print $1}')
+        while ! grep -q 'Tap "select.start"' <(tail -n 150 "$RESULT/ui.log") 2>/dev/null; do sleep 0.1; done
+        pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
+            'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
         [[ $pid == <-> ]] || exit 2
-        xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 15s \
+        xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 45s \
             --output "$RESULT/backup.trace" > "$RESULT/trace.log" 2>&1 &
         print "$!" > "$RESULT/trace-pid.txt"
         wait
     ) & TRACEWATCH=$!
 fi
 code=0
+SELECTOR=HomespunUITests/PerformanceUITests
+[[ -z ${HOMESPUN_PERF_TEST:-} ]] || SELECTOR+=/$HOMESPUN_PERF_TEST
 TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:8899 TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST_RUNNER_HOMESPUN_PERF=1 \
     xcodebuild test-without-building -xctestrun "$SPECS[1]" -destination "id=$SIM" \
-    -only-testing:HomespunUITests/PerformanceUITests -parallel-testing-enabled NO \
+    "-only-testing:$SELECTOR" -parallel-testing-enabled NO \
     -resultBundlePath "$RESULT/Performance.xcresult" > "$RESULT/ui.log" 2>&1 || code=$?
 xcrun xcresulttool get test-results summary --path "$RESULT/Performance.xcresult" > "$RESULT/summary.json"
 grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" > "$RESULT/budgets.log"
