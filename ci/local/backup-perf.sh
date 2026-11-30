@@ -156,8 +156,18 @@ quiet_host
 record_host before
 trace_test() {
     local name=$1 test=$2 trigger=$3 seconds=$4
-    while ! grep -q "$test.*started" "$RESULT/ui.log" 2>/dev/null; do sleep 0.5; done
-    while ! grep -q "$trigger" <(tail -n 150 "$RESULT/ui.log") 2>/dev/null; do sleep 0.1; done
+    while ! grep -q "$test.*started" "$RESULT/ui.log" 2>/dev/null; do
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.5
+    done
+    while ! awk -v test="$test" -v trigger="$trigger" '
+        $0 ~ test ".*started" { started=1 }
+        started && index($0, trigger) { found=1 }
+        END { exit !found }
+    ' "$RESULT/ui.log" 2>/dev/null; do
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.1
+    done
     local pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
         'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
     [[ $pid == <-> ]] || return 2
@@ -173,8 +183,12 @@ trace_test() {
 }
 if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     print "PERF diagnostic trace: excluded from A/B medians" >> "$RESULT/budgets.log"
-    trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "compact.selected"' 40 & TRACEWATCH=$!
-    trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test11BackUp* ]]; then
+        trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "compact.selected"' 40 & TRACEWATCH=$!
+    fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
+        trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
+    fi
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
@@ -184,9 +198,10 @@ TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST
     xcodebuild test-without-building -xctestrun "$SPECS[1]" -destination "id=$SIM" \
     "-only-testing:$SELECTOR" -parallel-testing-enabled NO \
     -resultBundlePath "$RESULT/Performance.xcresult" > "$RESULT/ui.log" 2>&1 || code=$?
+touch "$RESULT/test-finished"
 xcrun xcresulttool get test-results summary --path "$RESULT/Performance.xcresult" > "$RESULT/summary.json"
 grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" >> "$RESULT/budgets.log"
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
-[[ -n $TRACEWATCH ]] && { kill "$TRACEWATCH" 2>/dev/null || true; wait "$TRACEWATCH" 2>/dev/null || true; TRACEWATCH=""; }
-[[ -n $PAGINGWATCH ]] && { kill "$PAGINGWATCH" 2>/dev/null || true; wait "$PAGINGWATCH" 2>/dev/null || true; PAGINGWATCH=""; }
+[[ -n $TRACEWATCH ]] && { wait "$TRACEWATCH" || true; TRACEWATCH=""; }
+[[ -n $PAGINGWATCH ]] && { wait "$PAGINGWATCH" || true; PAGINGWATCH=""; }
 exit $code
