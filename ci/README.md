@@ -26,6 +26,9 @@ The harness records the UI timeline, result bundle and app/server logs under `re
 then deletes its fresh simulator and test-server data and stops its recorded server PID.
 This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
 Its status checks span the entire manual selection, including remote encoding and import.
+`TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
+`CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
+backup behaviour is changed. The normal run needs no debugger.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then

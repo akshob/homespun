@@ -22,7 +22,7 @@ if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
     exit 2
 fi
 mkdir -p "$RESULT" "$MEDIA" "$DATA/originals"
-SIM=""; SERVER=""; LOGPID=""; TESTPID=""; GENERATOR=""
+SIM=""; SERVER=""; LOGPID=""; TESTPID=""; GENERATOR=""; TRACEWATCH=""
 cleanup() {
     local exitCode=$?
     trap - EXIT INT TERM HUP
@@ -33,7 +33,9 @@ cleanup() {
         children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
         printf '%s\n' "${children[@]}" > "$RESULT/server-child-pids.txt"
     fi
-    for pid in "$TESTPID" "$LOGPID" "$GENERATOR" "$SERVER" "${children[@]}"; do
+    local tracePID=""
+    [[ -f $RESULT/trace-pid.txt ]] && tracePID=$(cat "$RESULT/trace-pid.txt")
+    for pid in "$TRACEWATCH" "$tracePID" "$TESTPID" "$LOGPID" "$GENERATOR" "$SERVER" "${children[@]}"; do
         if [[ -n $pid ]]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
     done
     if [[ -n $SIM ]]; then
@@ -118,6 +120,24 @@ TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1100 -maximum-test-execution-time-allowance 1100 \
     > "$RESULT/xcodebuild.log" 2>&1 & TESTPID=$!
+if [[ ${TRACE_QUEUE_ERRORS:-0} == 1 ]]; then
+    # Optional read-only, one-shot debugger evidence. The exact app job belongs to this UDID,
+    # not an app-name process search (which could attach to somebody else's simulator).
+    (
+        while kill -0 "$TESTPID" 2>/dev/null; do
+            appPID=$(xcrun simctl spawn "$SIM" launchctl list | awk \
+                'index($3, "UIKitApplication:photos.homespun.app.dev[") == 1 && $1 ~ /^[0-9]+$/ {print $1}')
+            if [[ $appPID == <-> ]]; then
+                xcrun lldb --batch --attach-pid "$appPID" --source "$ROOT/ci/local/backup-smoothness.lldb" \
+                    > "$RESULT/queue-error-backtrace.log" 2>&1 & tracePID=$!
+                print -r -- "$tracePID" > "$RESULT/trace-pid.txt"
+                wait "$tracePID"
+                break
+            fi
+            sleep 0.5
+        done
+    ) > "$RESULT/trace-watch.log" 2>&1 & TRACEWATCH=$!
+fi
 exitCode=0
 wait "$TESTPID" || exitCode=$?
 TESTPID=""

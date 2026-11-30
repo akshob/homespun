@@ -61,6 +61,7 @@ final class BackupSmoothnessUITests: XCTestCase {
         var nextTabChange = Date().addingTimeInterval(5)
         var firstAppearance: Date?
         var absentSince: Date?
+        var lastAbsentSample: Date?
         var longestAbsence: TimeInterval = 0
         var maximumCount = 0
         var firstTotal: Int?
@@ -89,6 +90,10 @@ final class BackupSmoothnessUITests: XCTestCase {
                 $0.contains("identifier: 'activity.remote'") || $0.contains("identifier: 'queue.remote'")
             }.compactMap(Self.label).joined(separator: " | ")
             let problems = Self.problemLines(lines)
+            let workRemains = !now.isEmpty || !remote.isEmpty || lines.contains { line in
+                line.contains("identifier: 'asset'") && ["Waiting", "Backing up", "Compact copy in progress"]
+                    .contains(Self.value(line) ?? "")
+            }
             let elapsed = observed.timeIntervalSince(started)
             let event = "\(tab)\t\(visible)\t\(label)\t\(now)\t\(remote)\t\(problems.joined(separator: " | "))"
             timeline.append(String(format: "%.3f\t", elapsed) + event)
@@ -102,11 +107,12 @@ final class BackupSmoothnessUITests: XCTestCase {
             }
             if visible {
                 if firstAppearance == nil { firstAppearance = observed }
-                if let absentSince {
-                    longestAbsence = max(longestAbsence, observed.timeIntervalSince(absentSince))
-                    self.noteGap(absentSince, observed, started, &timeline, &violations)
+                if let absentSince, let lastAbsentSample {
+                    longestAbsence = max(longestAbsence, lastAbsentSample.timeIntervalSince(absentSince))
+                    self.noteGap(absentSince, lastAbsentSample, started, &timeline, &violations)
                 }
                 absentSince = nil
+                lastAbsentSample = nil
                 if let counts = Self.counts(label) {
                     if let firstTotal, counts.total != firstTotal {
                         violations.insert("Accessory total changed from \(firstTotal) to \(counts.total).")
@@ -122,8 +128,9 @@ final class BackupSmoothnessUITests: XCTestCase {
                 } else if label != "Preparing backup" && !label.hasPrefix("Preparing backup,") {
                     violations.insert("Unparseable running accessory: \(label)")
                 }
-            } else if firstAppearance != nil {
+            } else if firstAppearance != nil, workRemains {
                 if absentSince == nil { absentSince = observed }
+                lastAbsentSample = observed
                 if let absentSince { longestAbsence = max(longestAbsence, observed.timeIntervalSince(absentSince)) }
             }
 
@@ -131,7 +138,7 @@ final class BackupSmoothnessUITests: XCTestCase {
             // items; a final filter census proves all selected items have verified, finished copies.
             if tab == "Activity", now.isEmpty, remote.isEmpty,
                lines.contains(where: { $0.contains("identifier: 'activity.run'") }) {
-                app.openTab("Library")
+                showTab("Library", app)
                 tab = "Library"
                 finalCounts = filterCounts(app)
                 timeline.append(String(format: "%.3f completion census: ", Date().timeIntervalSince(started)) + "\(finalCounts)")
@@ -140,9 +147,9 @@ final class BackupSmoothnessUITests: XCTestCase {
                 if finalCounts["notBackedUp"] == 0, finalCounts["needsAttention"] == 0,
                    savedNow >= savedBefore + selected {
                     completed = true
-                    if let absentSince {
-                        longestAbsence = max(longestAbsence, observed.timeIntervalSince(absentSince))
-                        noteGap(absentSince, observed, started, &timeline, &violations)
+                    if let absentSince, let lastAbsentSample {
+                        longestAbsence = max(longestAbsence, lastAbsentSample.timeIntervalSince(absentSince))
+                        noteGap(absentSince, lastAbsentSample, started, &timeline, &violations)
                     }
                     break
                 }
@@ -150,13 +157,13 @@ final class BackupSmoothnessUITests: XCTestCase {
             }
             if observed >= nextTabChange {
                 tab = tab == "Library" ? "Activity" : "Library"
-                app.openTab(tab)
+                showTab(tab, app)
                 nextTabChange = Date().addingTimeInterval(5)
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        if let absentSince, !completed {
-            noteGap(absentSince, Date(), started, &timeline, &violations)
+        if let absentSince, let lastAbsentSample, !completed {
+            noteGap(absentSince, lastAbsentSample, started, &timeline, &violations)
         }
         timeline.append("completed=\(completed); selected=\(selected); final=\(finalCounts); "
             + "longest absence=\(longestAbsence); largest actual sample gap=\(largestSampleGap)")
@@ -199,6 +206,15 @@ final class BackupSmoothnessUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
+    @MainActor private func showTab(_ title: String, _ app: XCUIApplication) {
+        let tab = app.tab(title)
+        guard wait(until: { tab.exists && tab.isHittable }, timeout: 10) else {
+            return XCTFail("The \(title) tab is not available during backup.")
+        }
+        if !tab.isSelected { tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        XCTAssertTrue(wait(until: { app.tab(title).isSelected }, timeout: 10), "Could not open \(title) during backup.")
+    }
+
     private static func firstNumber(_ text: String) -> Int? {
         text.split(whereSeparator: { !$0.isNumber && $0 != "," }).compactMap {
             Int($0.replacingOccurrences(of: ",", with: ""))
@@ -218,6 +234,11 @@ final class BackupSmoothnessUITests: XCTestCase {
         let tail = line[start.upperBound...]
         guard let end = tail.range(of: "', value:") ?? tail.range(of: "', identifier:") else {
             return tail.lastIndex(of: "'").map { String(tail[..<$0]) }
+        }
+
+        private static func value(_ line: String) -> String? {
+            guard let start = line.range(of: "value: ") else { return nil }
+            return String(line[start.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
         }
         return String(tail[..<end.lowerBound])
     }
