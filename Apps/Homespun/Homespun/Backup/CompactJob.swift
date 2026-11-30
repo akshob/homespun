@@ -275,10 +275,10 @@ final class CompactJob {
         let now = Date()
         // Coalesce rendering, not durable work. Admissions and new problems still publish immediately.
         if !force, status.isVisible, statusProblem == status.problem,
-           now.timeIntervalSince(statusUpdatedAt) < 0.5 {
+           now.timeIntervalSince(statusUpdatedAt) < 1 {
             if statusUpdate == nil {
                 statusUpdate = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(500))
+                    try? await Task.sleep(for: .seconds(1))
                     guard !Task.isCancelled, let self else { return }
                     self.statusUpdate = nil
                     self.recomputeStatus(force: true)

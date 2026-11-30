@@ -52,6 +52,7 @@ private struct AccessoryContent: View {
                             // A sidebar changes the available width without resizing the window.
                             .id([proxy.size.width, proxy.size.height, width])
                             .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                            .transaction { $0.animation = nil; $0.disablesAnimations = true }
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                     }
                     .frame(width: bounds.width, height: bounds.height)
