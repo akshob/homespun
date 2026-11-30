@@ -856,6 +856,7 @@ final class CompactJob {
         guard !phaseNoticePending else { return }
         phaseNoticePending = true
         Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
             guard let self else { return }
             phaseNoticePending = false
             onPhaseChange?()
