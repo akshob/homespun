@@ -639,6 +639,8 @@ final class SectionCounts {
     struct Snapshot: Sendable {
         var open: [Int: Int]
         var selectable: Set<String>
+        var cells: LibraryState.Cells
+        var restoring: Bool
     }
 
     struct Delta: Sendable {
@@ -648,7 +650,17 @@ final class SectionCounts {
 
         init(from previous: Snapshot, to data: GridData) {
             let open = Dictionary(data.sections.map { ($0.id, $0.open) }, uniquingKeysWith: { a, _ in a })
-            let selection = previous.selectable.symmetricDifference(data.selectable)
+            let selection: Set<String>
+            if previous.restoring == data.restoringSelection,
+               let indices = data.cells.changedIndices(from: previous.cells),
+               indices.allSatisfy({ data.cells[$0].id == previous.cells[$0].id }) {
+                selection = Set(indices.compactMap { index in
+                    let id = data.cells[index].id
+                    return previous.selectable.contains(id) == data.selectable.contains(id) ? nil : id
+                })
+            } else {
+                selection = previous.selectable.symmetricDifference(data.selectable)
+            }
             changed = previous.open != open || !selection.isEmpty
             changedSections = Set(previous.open.keys).union(open.keys).filter { previous.open[$0] != open[$0] }
             for id in selection {
@@ -663,7 +675,7 @@ final class SectionCounts {
                     changedSections.insert(data.sections[lower].id)
                 }
             }
-            snapshot = Snapshot(open: open, selectable: data.selectable)
+            snapshot = Snapshot(open: open, selectable: data.selectable, cells: data.cells, restoring: data.restoringSelection)
         }
     }
 
@@ -672,7 +684,9 @@ final class SectionCounts {
     /// Bumped on every update, for the grid's headers.
     private(set) var version = 0
     @ObservationIgnored private(set) var changedSections = Set<Int>()
-    var snapshot: Snapshot { Snapshot(open: open, selectable: selectable) }
+    @ObservationIgnored private var comparisonCells = LibraryState.Cells()
+    @ObservationIgnored private var restoring = false
+    var snapshot: Snapshot { Snapshot(open: open, selectable: selectable, cells: comparisonCells, restoring: restoring) }
 
     func takeChangedSections() -> Set<Int> {
         defer { changedSections = [] }
@@ -680,6 +694,10 @@ final class SectionCounts {
     }
 
     func apply(_ delta: Delta) {
+        let oldCells = comparisonCells
+        comparisonCells = delta.snapshot.cells
+        restoring = delta.snapshot.restoring
+        releaseInBackground(oldCells)
         guard delta.changed else { return releaseInBackground(delta) }
         changedSections.formUnion(delta.changedSections)
         let oldOpen = open

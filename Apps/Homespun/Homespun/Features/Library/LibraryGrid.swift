@@ -170,6 +170,21 @@ struct LibraryState: Equatable, Sendable {
             get { pages[position / 256][position % 256] }
             set { pages[position / 256][position % 256] = newValue }
         }
+
+        func changedIndices(from previous: Self) -> [Int]? {
+            guard count == previous.count else { return nil }
+            var changed: [Int] = []
+            for page in pages.indices {
+                let shared = pages[page].withUnsafeBufferPointer { current in
+                    previous.pages[page].withUnsafeBufferPointer { current.baseAddress == $0.baseAddress }
+                }
+                if shared { continue }
+                for index in pages[page].indices where pages[page][index] != previous.pages[page][index] {
+                    changed.append(page * 256 + index)
+                }
+            }
+            return changed
+        }
     }
 
     private(set) var cells = Cells()
@@ -1075,6 +1090,7 @@ struct GridData: Sendable {
     var positions: [String: Int] = [:]
     /// What Select All selects: everything that can be backed up or freed.
     var selectable: Set<String> = []
+    var restoringSelection = false
     var stateVersion = -1
 
     init() {}
@@ -1115,6 +1131,7 @@ struct GridData: Sendable {
         self.ids = ids
         self.positions = positions
         self.selectable = selectable
+        restoringSelection = filter == .atHome
         stateVersion = state.version
     }
 }

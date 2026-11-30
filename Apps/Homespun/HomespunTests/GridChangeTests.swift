@@ -301,6 +301,32 @@ struct GridChangeTests {
         #expect(counts.changedSections == [0])
     }
 
+    @Test @MainActor func incrementalCountsHandleRevertedBadgesAndRestoreSelectionRules() {
+        let counts = SectionCounts()
+        var state = LibraryState(cells: [gridCell("item")])
+        func apply(_ filter: LibraryState.Filter = .all) {
+            let data = GridData(state: state, filter: filter, media: nil, months: [:])
+            counts.apply(.init(from: counts.snapshot, to: data))
+        }
+        apply()
+        state.apply(job: ["item": .working("Uploading")])
+        apply()
+        #expect(counts.selectable.isEmpty)
+        let version = counts.version
+        state.apply(job: ["item": .waiting])
+        apply()
+        #expect(counts.version == version)
+        state.apply(job: ["item": nil])
+        apply()
+        #expect(counts.selectable == ["item"])
+
+        state = LibraryState(cells: [gridCell("copy", badge: .backedUp)])
+        apply()
+        #expect(counts.selectable.isEmpty)
+        apply(.atHome)
+        #expect(counts.selectable == ["copy"])
+    }
+
     @Test @MainActor func sectionDeltasMatchTheFullDiffAcrossSelectionAndStructureChanges() async {
         let counts = SectionCounts()
         var seed: UInt64 = 43
