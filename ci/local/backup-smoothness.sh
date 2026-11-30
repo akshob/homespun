@@ -108,13 +108,13 @@ LINK=$(print -r -- "$PAIR" | grep -o 'homespun://pair[^ ]*' | head -1)
 xcrun simctl spawn "$SIM" log stream --level debug --style compact \
     --predicate 'subsystem == "photos.homespun.app"' > "$RESULT/app-stream.log" 2>&1 & LOGPID=$!
 cd "$ROOT/Apps/Homespun"
-# Xcode's -retry-tests-on-failure is a bare flag (there is no "NO" argument). Omit it,
-# and cap repetitions at one: absolutely no automatic retry, unlike the ordinary CI lanes.
+# Xcode's retry option is a bare flag, and this build rejects -test-iterations 1.
+# Omitting BOTH repetition options means one execution, with no automatic retries.
 TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
     xcodebuild test-without-building -project Homespun.xcodeproj -scheme Homespun \
     -destination "id=$SIM" -derivedDataPath "$DD" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
-    -only-testing:HomespunUITests/BackupSmoothnessUITests -test-iterations 1 \
+    -only-testing:HomespunUITests/BackupSmoothnessUITests \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1100 -maximum-test-execution-time-allowance 1100 \
     > "$RESULT/xcodebuild.log" 2>&1 & TESTPID=$!
