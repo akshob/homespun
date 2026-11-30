@@ -62,6 +62,7 @@ final class BackupCoordinator {
     private var opportunityIDs = Set<UUID>()
     private var suspended = false
     var currentWorkspace: BackupWorkspace? { workspace }
+    func isWorking(_ id: UUID) -> Bool { active[id] != nil }
     var changed: @MainActor (Set<UUID>) async -> Void = { _ in }
     /// Committed intent for presentation, before `changed` can suspend; not an execution lease.
     var admitted: @MainActor (_ ids: [UUID], _ bindingID: UUID) -> Void = { _, _ in }

@@ -330,6 +330,13 @@ final class CompactJob {
 
     func retryQueueNow() {
         control { [self] in
+            if statusProblem?.action == .freeUpSpace || transient?.wait == .workingSpace, let context = bindingContext,
+               settings.matchesBackupBinding(context.binding) {
+                let policy = try await settings.backupSpacePolicy(store: ledger.store)
+                guard settings.matchesBackupBinding(context.binding), !settings.needsBackupUpdate,
+                      bindingContext?.binding.id == context.binding.id else { throw CancellationError() }
+                try await coordinator.activate(context, policy: policy)
+            }
             queueRecovered()
             try await coordinator.retryDeferredNow()
             project([])
@@ -597,6 +604,8 @@ final class CompactJob {
 
     private func stageProgress(_ id: UUID, message: String) {
         guard !retired, !suspended, let index = positions[id], let operation = projected[id],
+              coordinator.isWorking(id),
+              operation.delivery != .importedVerified,
               currentOperationByItem[operation.itemID] == id else { return }
         let state = State.working(message)
         if items[index].state.phase != .working { noteChange(operation.itemID, state) }

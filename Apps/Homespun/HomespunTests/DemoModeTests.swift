@@ -491,6 +491,10 @@ import UIKit
             #expect(slotRefusals == 0 && observedLeaseGap)
             #expect(await remote.downloadsBeforeUploadsFinished.contains { $0 < 6 })
             #expect(try await job.ledger.store.transfers().allSatisfy { $0.state.terminal })
+            try await eventually { !job.isRunning }
+            let operation = try #require(try await job.ledger.store.currentOperations([samples[0].id], namespace: job.ledger.namespace).first)
+            job.coordinator.progress(operation.id, "Uploading 100%")
+            #expect(job.runProgress.current == nil && job.states[samples[0].id]?.phase == .saved)
             job.coordinator.event = handler
         }
     }
@@ -540,6 +544,28 @@ import UIKit
             try await opportunity.value
             try await eventually { job.status.phase == .done }
             #expect(ended && job.status.counts.copiesSaved == 1 && job.queueProblem == nil)
+        }
+    }
+
+    @Test func retryingWorkingSpaceRefreshesThePolicyAndTheActualDeferral() async throws {
+        try await withAdmissionJob { fixture, job, context in
+            let defaults = job.settings.defaults
+            defaults.set(1, forKey: "backupWorkspaceBytes")
+            let small = try await job.settings.backupSpacePolicy(store: job.ledger.store)
+            try await job.coordinator.activate(context, policy: small)
+            job.setVisible(true)
+            let photo = try sample(fixture.session.library, "photo")
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await eventually {
+                let operation = try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first
+                return operation?.notBefore != nil && !job.isRunning
+            }
+            #expect(job.queueProblem == nil && job.status.isActive)
+            defaults.set(64 * 1_024 * 1_024, forKey: "backupWorkspaceBytes")
+            job.retryQueueNow()
+            try await eventually { job.states[photo.id]?.phase == .saved }
+            #expect(job.coordinator.currentWorkspace?.policy.maximumTransientBytes == 64 * 1_024 * 1_024)
+            #expect(job.queueProblem == nil)
         }
     }
 
