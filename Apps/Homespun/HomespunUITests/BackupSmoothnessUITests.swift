@@ -79,6 +79,7 @@ final class BackupSmoothnessUITests: XCTestCase {
         let deadline = started.addingTimeInterval(15 * 60)
 
         while Date() < deadline {
+            let tickStarted = Date()
             // One XCTest hierarchy snapshot per tick: separate attribute queries can otherwise
             // mix two different frames of a busy run and invent a disappearance or a count reset.
             let hierarchy = app.debugDescription
@@ -179,7 +180,8 @@ final class BackupSmoothnessUITests: XCTestCase {
                 showTab(tab, app)
                 nextTabChange = Date().addingTimeInterval(5)
             }
-            Thread.sleep(forTimeInterval: 0.5)
+            let untilNextSample = 0.5 - Date().timeIntervalSince(tickStarted)
+            if untilNextSample > 0 { Thread.sleep(forTimeInterval: untilNextSample) }
         }
         if let absentSince, let lastAbsentSample, !completed {
             noteGap(absentSince, lastAbsentSample, started, &timeline, &violations)
