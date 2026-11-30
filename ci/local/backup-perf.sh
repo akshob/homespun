@@ -12,7 +12,7 @@ RESULT=$BASE/results/perf-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$RESULT" "$DD"
 cd "$ROOT/Apps/Homespun"
 SIM=""; SERVER=""; OWNS_DATA=0
-TRACEWATCH=""; PAGINGWATCH=""
+TRACEWATCH=""; PAGINGWATCH=""; LAUNCHWATCH=""
 DATA=$BASE/servers/8899
 record_host() {
     {
@@ -47,6 +47,7 @@ cleanup() {
     set +e
     [[ -n $TRACEWATCH ]] && kill "$TRACEWATCH" 2>/dev/null
     [[ -n $PAGINGWATCH ]] && kill "$PAGINGWATCH" 2>/dev/null
+    [[ -n $LAUNCHWATCH ]] && kill "$LAUNCHWATCH" 2>/dev/null
     for record in "$RESULT"/trace-*-pid.txt(N); do
         local pid=$(cat "$record")
         kill "$pid" 2>/dev/null
@@ -168,8 +169,14 @@ trace_test() {
         [[ ! -f $RESULT/test-finished ]] || return 2
         sleep 0.1
     done
-    local pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
-        'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
+    local pid=""
+    for attempt in {1..300}; do
+        pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
+            'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
+        [[ $pid == <-> ]] && break
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.1
+    done
     [[ $pid == <-> ]] || return 2
     xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit "${seconds}s" \
         --output "$RESULT/$name.trace" > "$RESULT/trace-$name.log" 2>&1 &
@@ -189,6 +196,9 @@ if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
         trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
     fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test01LaunchToGrid ]]; then
+        trace_test launch test01LaunchToGrid 'Launch photos.homespun.app' 20 & LAUNCHWATCH=$!
+    fi
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
@@ -204,4 +214,5 @@ grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" >> "$RESULT/
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
 [[ -n $TRACEWATCH ]] && { wait "$TRACEWATCH" || true; TRACEWATCH=""; }
 [[ -n $PAGINGWATCH ]] && { wait "$PAGINGWATCH" || true; PAGINGWATCH=""; }
+[[ -n $LAUNCHWATCH ]] && { wait "$LAUNCHWATCH" || true; LAUNCHWATCH=""; }
 exit $code
