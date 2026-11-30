@@ -10,8 +10,15 @@ final class BackupSmoothnessUITests: XCTestCase {
               let code = environment["HOMESPUN_PAIRING_CODE"], !code.isEmpty else {
             throw XCTSkip("Set HOMESPUN_SERVER and HOMESPUN_PAIRING_CODE; use a disposable library and test server.")
         }
+        let url = URLComponents(string: address.contains("://") ? address : "https://\(address)")
+        guard url?.scheme == "https", let host = url?.host?.lowercased(),
+              ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host),
+              let port = url?.port, (8890...8899).contains(port) else {
+            return XCTFail("This local reproduction only pairs with HTTPS loopback ports 8890–8899.")
+        }
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
+        app.launchEnvironment["HOMESPUN_DISCOVER_ONLY"] = ""
         if let pacing = environment["HOMESPUN_SMOOTH_UPLOAD_PACING"] {
             app.launchEnvironment["HOMESPUN_TEST_UPLOAD_PACING"] = pacing
         }

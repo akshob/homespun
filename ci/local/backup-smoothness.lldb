@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-breakpoint set --func-regex 'CompactJob.showQueueProblem' --one-shot true
+# af9630a's non-transient queue-problem assignment, after cancellation/transient filtering.
+breakpoint set --file CompactJob.swift --line 210 --one-shot true
 breakpoint command add 1
+script print("SMOOTH QUEUE ERROR")
 frame variable error
 thread backtrace
 continue

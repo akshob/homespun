@@ -20,7 +20,8 @@ for the quick checks, or use Run workflow.
 `ci/local/backup-smoothness.sh <synthetic JPG folder> [8890..8899]` runs
 `BackupSmoothnessUITests` once, without automatic retries, against the already-built scratch
 checkout and derived data under `~/homespun-agent-run`. It caches 70 full-size synthetic photo
-fixtures derived from the read-only source folder and 30 generated 1080p, 15-second videos.
+fixtures derived from the read-only source folder and 30 generated 1080p, 10-second videos
+(`VIDEO_SECONDS=10..20`, default 10, so full completion fits the 15-minute test cap).
 Small grid-test photos are enlarged only as test fixtures so they actually exercise compact-copy
 import, rather than being intentionally held unchanged (`PHOTO_MODE=source` preserves them).
 It requires an explicitly authorised local Mac,
@@ -30,6 +31,8 @@ then deletes its fresh simulator and test-server data and stops its recorded ser
 This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
 Its status checks span the entire manual selection, including remote encoding and import.
 Like CI, it uses the built `.xctestrun` directly instead of resolving SwiftPM again.
+The test rejects non-loopback addresses and ports outside 8890–8899 before launching, and
+uses the existing Debug discovery allowlist with no entries so setup cannot probe other servers.
 `TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
 `CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
 backup behaviour is changed. It attaches only after pairing and selection, never during app

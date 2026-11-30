@@ -80,13 +80,16 @@ if [[ ${PHOTO_MODE:-fullsize} == fullsize ]]; then
     done
 fi
 VIDEOS=()
+VIDEO_SECONDS=${VIDEO_SECONDS:-10}
+[[ $VIDEO_SECONDS == <-> ]] && (( VIDEO_SECONDS >= 10 && VIDEO_SECONDS <= 20 )) \
+    || { print -u2 "VIDEO_SECONDS must be 10–20."; exit 2; }
 for n in {1..30}; do
-    video=$MEDIA/smooth-1080p15-v1-$(printf '%02d' $n).mp4
+    video=$MEDIA/smooth-1080p${VIDEO_SECONDS}-v2-$(printf '%02d' $n).mp4
     if [[ ! -s $video ]]; then
         # Unique pixels and capture times: every original must have its own SHA-256 identity.
         ffmpeg -hide_banner -loglevel error -nostdin -y \
             -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -f lavfi -i "sine=frequency=$((300+n*19)):sample_rate=48000" \
-            -t 15 -vf "hue=h=$((n*11))" -c:v libx264 -preset veryfast -crf 18 -threads 2 \
+            -t "$VIDEO_SECONDS" -vf "hue=h=$((n*11))" -c:v libx264 -preset veryfast -crf 18 -threads 2 \
             -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \
             -metadata creation_time="2020-01-02T12:00:$(printf '%02d' $n)Z" \
             "$MEDIA/partial.mp4" >> "$RESULT/media.log" 2>&1 &
