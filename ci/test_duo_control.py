@@ -4,10 +4,14 @@ import importlib.util
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
+from timing import duo_recovery_summary
 
 
 ROOT = Path(__file__).resolve().parent
@@ -23,27 +27,102 @@ class DisplayTransitionTests(unittest.TestCase):
         inner = {"active": True, "primary": False}
         with patch.object(duoctl, "hinge_angle", return_value=0), \
              patch.object(duoctl, "helper") as helper, \
-             patch.object(duoctl, "displays", side_effect=[[], [inner]]) as displays, \
-             patch.object(duoctl.time, "time", side_effect=lambda: clock[0]), \
+             patch.object(duoctl, "displays", side_effect=[[], [], [inner]]) as displays, \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
              patch.object(duoctl.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
             duoctl.set_hinge("synthetic-simulator", 180)
-        self.assertEqual(displays.call_count, 2)
+        self.assertEqual(displays.call_count, 3)
         helper.assert_called_once_with("synthetic-simulator", "hinge-sweep", 0, 180, duoctl.MIN_SWEEP_SECONDS)
 
-    def test_missing_display_still_fails_within_the_existing_switch_deadline(self):
+    def test_missing_display_exhausts_three_bounded_sweeps(self):
         clock = [0.0]
         with patch.object(duoctl, "hinge_angle", return_value=0), \
-             patch.object(duoctl, "helper"), \
+             patch.object(duoctl, "helper") as helper, \
              patch.object(duoctl, "displays", return_value=[]), \
-             patch.object(duoctl.time, "time", side_effect=lambda: clock[0]), \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
              patch.object(duoctl.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
             with self.assertRaisesRegex(duoctl.DuoError, "inner screen did not become active"):
                 duoctl.set_hinge("synthetic-simulator", 180)
-        self.assertGreaterEqual(clock[0], duoctl.SCREEN_SWITCH_TIMEOUT)
-        self.assertLess(clock[0], duoctl.SCREEN_SWITCH_TIMEOUT + duoctl.SETTLE_SECONDS)
+        self.assertGreaterEqual(clock[0], 3 * duoctl.SCREEN_SWITCH_TIMEOUT)
+        self.assertLess(clock[0], 3 * (duoctl.SCREEN_SWITCH_TIMEOUT + duoctl.SETTLE_SECONDS))
+        self.assertEqual(helper.call_count, 5)
+
+    def test_matching_hinge_and_screen_skip_the_sweep(self):
+        with patch.object(duoctl, "hinge_angle", return_value=179.5), \
+             patch.object(duoctl, "displays", return_value=[{"active": True, "primary": False}]), \
+             patch.object(duoctl, "helper") as helper:
+            duoctl.set_hinge("synthetic-simulator", 180)
+        helper.assert_not_called()
+
+    def test_missed_switch_retries_via_ninety_degrees(self):
+        clock = [0.0]
+        cover, inner = {"active": True, "primary": True}, {"active": True, "primary": False}
+        def display(_):
+            return [inner if clock[0] > 9 else cover]
+        with patch.object(duoctl, "hinge_angle", return_value=0), \
+             patch.object(duoctl, "displays", side_effect=display), \
+             patch.object(duoctl, "helper") as helper, \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(duoctl.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            duoctl.set_hinge("synthetic-simulator", 180)
+        self.assertEqual(helper.call_count, 3)
+        self.assertEqual(helper.call_args_list[1].args[1:], ("hinge-sweep", 0, 90, 0.5))
+        self.assertEqual(helper.call_args_list[2].args[1:], ("hinge-sweep", 90, 180, 0.5))
+
+    def test_unreadable_angle_uses_the_screen_and_never_jumps(self):
+        inner = {"active": True, "primary": False}
+        with patch.object(duoctl, "hinge_angle", return_value=None), \
+             patch.object(duoctl, "displays", side_effect=[[{"active": True, "primary": True}], [inner]]), \
+             patch.object(duoctl, "helper") as helper, patch.object(duoctl.time, "sleep"):
+            duoctl.set_hinge("synthetic-simulator", 180)
+        helper.assert_called_once_with("synthetic-simulator", "hinge-sweep", 0, 180, duoctl.MIN_SWEEP_SECONDS)
+
+    def test_slow_polls_get_at_least_four_checks_before_retrying(self):
+        clock = [0.0]
+        def display(_):
+            clock[0] += 5
+            return []
+        with patch.object(duoctl, "hinge_angle", return_value=0), \
+             patch.object(duoctl, "displays", side_effect=display) as displays, \
+             patch.object(duoctl, "helper"), \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(duoctl.time, "sleep"):
+            with self.assertRaises(duoctl.DuoError):
+                duoctl.set_hinge("synthetic-simulator", 180)
+        self.assertEqual(displays.call_count, 1 + 3 * 4)
+
+    def test_external_call_timeout_becomes_duo_error(self):
+        with patch.object(duoctl.subprocess, "run", side_effect=subprocess.TimeoutExpired(["synthetic"], 30)) as run:
+            with self.assertRaisesRegex(duoctl.DuoError, "timed out"):
+                duoctl.run(["synthetic"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+    def test_real_timed_out_child_is_killed_and_joined_promptly(self):
+        started = time.monotonic()
+        with self.assertRaisesRegex(duoctl.DuoError, "timed out"):
+            duoctl.run([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.02)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_external_read_retries_once_and_respects_request_deadline(self):
+        result = subprocess.CompletedProcess(["synthetic"], 0, "ok", "")
+        with patch.dict(os.environ, {"DUOCTL_DEADLINE": "110"}), \
+             patch.object(duoctl.time, "time", return_value=100), \
+             patch.object(duoctl.subprocess, "run", side_effect=[subprocess.TimeoutExpired(["synthetic"], 10), result]) as run:
+            self.assertEqual(duoctl.run(["synthetic"], retries=1).stdout, "ok")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+
+    def test_quiet_hinge_skips_the_state_read(self):
+        with patch.object(duoctl.sys, "argv", ["duoctl", "--quiet", "hinge", "180"]), \
+             patch.object(duoctl, "resolve_udid", return_value="synthetic-simulator"), \
+             patch.object(duoctl, "set_hinge") as hinge, patch.object(duoctl, "state") as state:
+            duoctl.main()
+        hinge.assert_called_once()
+        state.assert_not_called()
 
 
 class PoseRequestTests(unittest.TestCase):
+    shell_binary = "bash"
     token = "11111111-1111-4111-8111-111111111111"
     next_token = "22222222-2222-4222-8222-222222222222"
 
@@ -61,7 +140,7 @@ timed() {{ shift; "$@"; }}
 sleep() {{ :; }}
 {body}
 """
-        return subprocess.run(["bash", "-c", script], text=True, capture_output=True, timeout=5,
+        return subprocess.run([self.shell_binary, "-c", script], text=True, capture_output=True, timeout=5,
                               env={**os.environ, "POSEFILE": str(self.request), "TRACE": str(self.trace),
                                    "SHOTS": self.folder.name, "NEXT_TOKEN": self.next_token})
 
@@ -93,3 +172,78 @@ process_duo_pose_request
         self.assertEqual(Path(str(self.request) + "." + self.token + ".result").read_text().strip(), "ok")
         self.assertEqual(self.request.read_text(), self.next_token + "\nportrait")
         self.assertFalse(Path(str(self.request) + ".inflight").exists())
+
+    def test_cancelled_request_never_runs_and_leaves_no_late_result(self):
+        self.request.write_text(self.token + "\nlandscape")
+        Path(str(self.request) + "." + self.token + ".cancel").touch()
+        result = self.shell('apply_duo_pose() { echo unexpected >> "$TRACE"; }; process_duo_pose_request')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("result: cancelled", result.stdout)
+        self.assertFalse(self.trace.exists())
+        self.assertFalse(list(Path(self.folder.name).glob("*.result")))
+        self.assertFalse(Path(str(self.request) + ".inflight").exists())
+
+    def test_cancellation_between_steps_prevents_rotation(self):
+        self.request.write_text(self.token + "\nlandscape")
+        result = self.shell("""
+pose_call() { echo "$*" >> "$TRACE"; touch "$DUOCTL_CANCEL_FILE"; }
+process_duo_pose_request
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["hinge 180"])
+        self.assertIn("result: cancelled", result.stdout)
+
+    def test_expired_request_fails_without_executing_any_step(self):
+        self.request.write_text(self.token + "\nlandscape")
+        result = self.shell("""
+DUO_POSE_TIMEOUT=0
+apply_duo_pose() { echo unexpected >> "$TRACE"; }
+process_duo_pose_request
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.trace.exists())
+        self.assertEqual(Path(str(self.request) + "." + self.token + ".result").read_text().strip(), "failed")
+
+    def test_warmup_runs_even_for_the_initially_closed_grid_lane(self):
+        result = self.shell("""
+DUOCTL=echo; SIM=synthetic; POSE=""
+timed() { echo "$1" >> "$TRACE"; }
+prepare_duo_simulator
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["simulator.duo-warm"])
+
+    def test_initial_open_tries_twice_before_rebooting_and_once_after(self):
+        result = self.shell("""
+DUOCTL=echo; SIM=synthetic; POSE=open; attempts=0
+initial_duo_pose() { echo open >> "$TRACE"; (( ++attempts == 3 )); }
+reboot_duo_simulator() { echo reboot >> "$TRACE"; }
+prepare_duo_simulator
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["open", "open", "reboot", "open"])
+
+    def test_summary_shows_zero_and_nonzero_recovery_counts(self):
+        timing = Path(self.folder.name) / "duo-grid-timing.tsv"
+        timing.write_text("duo-grid\tsimulator.duo-warm.start\t100\n")
+        self.assertIn("| duo-grid | 0 | 0 | 0 | 0 | 0 | 0 | 0 |",
+                      duo_recovery_summary(self.folder.name))
+        with timing.open("a") as events:
+            events.write("duo-grid\tduo.call-timeout\t101\nduo-grid\tduo.call-timeout\t102\n")
+        self.assertIn("| duo-grid | 0 | 2 | 0 | 0 | 0 | 0 | 0 |",
+                      duo_recovery_summary(self.folder.name))
+
+    def test_abandoned_unclaimed_request_discards_cancel_marker_and_late_result(self):
+        marker = Path(str(self.request) + "." + self.token + ".cancel")
+        reply = Path(str(self.request) + "." + self.token + ".result")
+        marker.touch()
+        reply.write_text("ok")
+        result = self.shell("discard_duo_cancellations; discard_duo_cancellations")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse(reply.exists())
+
+
+@unittest.skipUnless(shutil.which("zsh"), "macOS pose watcher requires zsh")
+class ZshPoseRequestTests(PoseRequestTests):
+    shell_binary = "zsh"

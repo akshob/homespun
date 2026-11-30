@@ -185,14 +185,25 @@ a test machine with a built release server, not against an installed service.
 Every UI and unit job also uploads `timing-<run>-<workflow id>` for **7 days**, even when it
 passes: `<segment>-timing.tsv`, logs and each `*.xcresult/database.sqlite3` (no `Data/`).
 `stamp` in `env.sh` writes `⏱ <UTC time> <segment> <phase>` to the job log and tab-separated
-`<segment> <phase> <epoch seconds>` to the TSV. Setup, bootstatus, initial Duo pose and its
-15-second wait, each media generation/import, server readiness/pairing, test execution,
+`<segment> <phase> <epoch seconds>` to the TSV. Setup, bootstatus, Duo warm-up, each initial pose
+attempt and readiness check, each media generation/import, server readiness/pairing, test execution,
 reboot retry, telemetry and cleanup have separate stamps. Duo pose logs include the UTC
 request time and each tool call's start/end; these overlap test time, not simulator setup.
 Pose requests carry a UUID. The host atomically claims each request and returns that UUID's explicit
 success or failure; disappearance of a request file is not success. Late completions cannot acknowledge
-or remove a newer request. `duoctl` waits through a temporarily inactive display within its existing
-screen-switch deadline; a failed hinge or exhausted rotation retry is reported, not acknowledged.
+or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 180 seconds
+and waits for the previous claim to clear before submitting another. Abandoned requests are cancelled
+and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
+120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
+display/angle reads retry once. Hinge changes skip an already-correct angle/screen, otherwise sweep
+and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
+`--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
+Every Duo lane warms the helper and CoreDevice with `duoctl state` before tests. Initial opening gets
+two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
+display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.
+Duo recovery events (`duo.hinge-retry`, `call-timeout`, `rotate-retry`, `open-retry`, `reboot`,
+`cancelled`, `request-timeout`, all with the `duo.` prefix) are in each lane's timing TSV and counted
+in the summary's **Duo recoveries** table, including zeros. Retries remain visible even when the lane passes.
 The output filter is line-buffered, so test lines and first/last-test stamps arrive live.
 
 The summary's **Timing** table gives seconds per segment: simulator setup, media, server,

@@ -183,7 +183,7 @@ final class ItemPagingUITests: XCTestCase {
 
     /// Asks `ui.sh` to fold or turn the simulator, then waits until it has (as DuoLayoutUITests does).
     @MainActor private func pose(_ name: String, file: String) {
-        guard requestDuoHostAction(name, requestFile: file, timeout: 90) else { return }
+        guard requestDuoHostAction(name, requestFile: file) else { return }
         sleep(3)
     }
 }
