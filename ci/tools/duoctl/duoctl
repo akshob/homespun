@@ -212,28 +212,25 @@ def expected_screen(degrees):
 
 
 def set_hinge(udid, degrees, duration=0):
-    current = hinge_angle(udid)
     expected = expected_screen(degrees)
-    display = find_active_display(udid)
 
     def matches(display):
         return display is not None and (expected is None or
             ("cover" if display.get("primary") else "inner") == expected)
 
-    if current is not None and abs(current - degrees) <= 1 and matches(display):
-        return
-    if current is None:
-        if display is None:
-            raise DuoError("no display is active; cannot infer the hinge angle safely")
-        current = 0 if display.get("primary") else 180
     for attempt, sweep in enumerate((MIN_SWEEP_SECONDS, 1.0, 2.0)):
         check_request()
+        current = hinge_angle(udid)
+        display = find_active_display(udid)
+        if current is not None and abs(current - degrees) <= 1 and matches(display):
+            return
+        if current is None:
+            if display is None:
+                raise DuoError("no display is active; cannot infer the hinge angle safely")
+            current = 0 if display.get("primary") else 180
         if attempt:
             event("hinge-retry")
             print(f"duoctl: retry {attempt} hinge {degrees:g} (screen did not switch)", file=sys.stderr)
-            observed = hinge_angle(udid)
-            if observed is not None:
-                current = observed
             helper(udid, "hinge-sweep", current, 90, max(duration, sweep) / 2)
             current = 90
         helper(udid, "hinge-sweep", current, degrees, max(duration, sweep) / (2 if attempt else 1))

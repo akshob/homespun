@@ -204,6 +204,7 @@ display/angle reads retry once. Hinge changes skip an already-correct angle/scre
 and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
 An unreadable angle is inferred only from an active panel; without either reading, no hinge change
 is sent rather than guessing a starting angle that could jump the hinge.
+Every retry rechecks the angle and panel, so a late successful handoff is not swept again.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
 Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
 Initial opening gets

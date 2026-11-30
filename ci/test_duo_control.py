@@ -85,6 +85,28 @@ class DisplayTransitionTests(unittest.TestCase):
                 duoctl.set_hinge("synthetic-simulator", 180)
         helper.assert_not_called()
 
+    def test_retry_rechecks_a_late_success_and_does_not_resweep(self):
+        clock = [0.0]
+        with patch.object(duoctl, "hinge_angle", side_effect=[0, 180]) as angle, \
+             patch.object(duoctl, "displays", side_effect=lambda _: [
+                 {"active": True, "primary": angle.call_count == 1}]), \
+             patch.object(duoctl, "helper") as helper, \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(duoctl.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            duoctl.set_hinge("synthetic-simulator", 180)
+        helper.assert_called_once_with("synthetic-simulator", "hinge-sweep", 0, 180, duoctl.MIN_SWEEP_SECONDS)
+
+    def test_retry_never_reuses_a_stale_angle_when_the_panel_is_inactive(self):
+        clock = [0.0]
+        with patch.object(duoctl, "hinge_angle", side_effect=[0, None]), \
+             patch.object(duoctl, "displays", return_value=[]), \
+             patch.object(duoctl, "helper") as helper, \
+             patch.object(duoctl.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(duoctl.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            with self.assertRaisesRegex(duoctl.DuoError, "cannot infer the hinge angle safely"):
+                duoctl.set_hinge("synthetic-simulator", 180)
+        helper.assert_called_once()
+
     def test_slow_polls_get_at_least_four_checks_before_retrying(self):
         clock = [0.0]
         def display(_):
@@ -97,7 +119,7 @@ class DisplayTransitionTests(unittest.TestCase):
              patch.object(duoctl.time, "sleep"):
             with self.assertRaises(duoctl.DuoError):
                 duoctl.set_hinge("synthetic-simulator", 180)
-        self.assertEqual(displays.call_count, 1 + 3 * 4)
+        self.assertEqual(displays.call_count, 3 * (1 + 4))
 
     def test_external_call_timeout_becomes_duo_error(self):
         with patch.object(duoctl.subprocess, "run", side_effect=subprocess.TimeoutExpired(["synthetic"], 30)) as run:
