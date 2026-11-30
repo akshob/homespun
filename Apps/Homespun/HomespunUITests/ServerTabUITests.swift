@@ -155,8 +155,10 @@ final class ServerTabUITests: XCTestCase {
             app.buttons["compact.selected"].tap()
             app.showTab("Activity")
             let now = app.descendants(matching: .any)["activity.now"]
-            if now.waitForExistence(timeout: 20) {
+            if now.waitForExistence(timeout: 20),
+               ["preparing", "uploading", "saving"].contains(app.descendants(matching: .any)["activity.phase"].value as? String ?? "") {
                 attach(app, "Activity, backing up")
+                XCTAssertTrue(app.buttons["activity.stop"].exists, "device work must offer Stop")
                 app.buttons["activity.stop"].tap()
                 let stop = app.alerts.firstMatch
                 XCTAssertTrue(stop.waitForExistence(timeout: 5), "Stop doesn't ask")

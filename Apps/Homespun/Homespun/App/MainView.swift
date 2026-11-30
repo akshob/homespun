@@ -388,7 +388,7 @@ struct StatusAccessory: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("job.progress")
+            .accessibilityIdentifier(status.phase == .done ? "job.done" : "job.progress")
             .accessibilityValue("\(status.counts.originalsSafe) of \(status.counts.total)")
             .accessibilityHint("Shows detailed backup progress in Activity.")
             if let offer {

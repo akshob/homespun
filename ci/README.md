@@ -28,7 +28,7 @@ It requires an explicitly authorised local Mac,
 Xcode 27.2, XcodeGen, FFmpeg and the iPhone 17 Pro simulator runtime. Never use personal media.
 The harness records the UI timeline, result bundle and app/server logs under `results/`,
 then deletes its fresh simulator and test-server data and stops its recorded server PID.
-This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
+This long-running regression is opt-in, separate from the short PR UI lanes.
 Its status checks span the entire manual selection, including remote encoding and import.
 Like CI, it uses the built `.xctestrun` directly instead of resolving SwiftPM again.
 The test rejects non-loopback addresses and ports outside 8890–8899 before launching, and
@@ -41,6 +41,21 @@ The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial
 The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
 `UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
 accessory are checked separately: one remaining stable must not mask flicker in the other.
+
+`HOMESPUN_AGENT_SOURCE` and `HOMESPUN_AGENT_DD` select owned scratch paths.
+`HOMESPUN_UI_CLASS` selects a regression class (or class/method); `HOMESPUN_SEED_MODE=standard`
+uses an existing read-only synthetic seed folder, and `HOMESPUN_RECENT_COUNT=3` adds recent
+full-size fixtures for Compact Later. Every local launch disables discovery and validates
+loopback-only pairing before launch. Active status identifiers are `job.progress` and
+`activity.now`; terminal Done uses `job.done` and `activity.done`, with `activity.phase`
+carrying the durable phase. The reproduction still requires constant totals, monotonic
+counts, complete verification, no attention/retry notice and no status gap over 1.5 seconds.
+
+`ci/local/backup-perf.sh <read-only 35000-photo folder>` builds Profile/HomespunPerf into
+owned derived data, creates and deletes its own large-library simulator, checks five launch
+samples against the 1200 ms median budget, and runs PerformanceUITests once against an
+isolated loopback server. It never uses or erases an existing performance simulator.
+The manual `ci.yml` input `ui=build` runs app build and unit checks without UI lanes.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then

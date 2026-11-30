@@ -268,7 +268,7 @@ private struct NowCard: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue("\(done) of \(total)")
-                .accessibilityIdentifier("activity.now")
+                .accessibilityIdentifier(status.phase == .done ? "activity.done" : "activity.now")
                 Spacer(minLength: 4)
                 // One glass capsule holding both controls.
                 if status.phase.usesDevice || status.phase == .paused {
