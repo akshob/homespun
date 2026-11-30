@@ -7,6 +7,7 @@ import UserNotifications
 /// automatic mode and cloud copies, devices, and this iPhone's settings. Not paired: a way to set one up.
 struct ServerTab: View {
     let model: AppModel
+    var isVisible = true
 
     enum Route: Hashable {
         case check, originals, existingLibrary, immich, automatic, connectors, compactCopies, devices, addDevice
@@ -82,13 +83,7 @@ struct ServerTab: View {
                     ServerUpdateNotice(controller: model.library)
                 }
             }
-            if model.job.status.isActive {
-                Section {
-                    ActivityRow(symbol: "arrow.up.circle", title: BackupStatusWords.title(model.job.status, server: server.name),
-                                detail: BackupStatusWords.detail(model.job.status, server: server.name))
-                        .accessibilityIdentifier("server.backupStatus")
-                }
-            }
+            ServerBackupStatusSection(job: model.job, server: server.name, isVisible: isVisible)
             if let problem = settings.connectionProblem {
                 Section {
                     Button { showingIdentity = true } label: {
@@ -232,6 +227,33 @@ struct ServerTab: View {
         } message: {
             Text("This iPhone unpairs from \(server.name) first. Originals stay there and compact copies stay in "
                  + "Photos. Then set up the other server.")
+        }
+    }
+
+    private struct ServerBackupStatusSection: View {
+        let job: CompactJob
+        let server: String
+        let isVisible: Bool
+        @State private var lastStatus = BackupStatus()
+
+        var body: some View {
+            let status = isVisible ? job.status : lastStatus
+            Section {
+                if status.isActive {
+                    ActivityRow(symbol: "arrow.up.circle", title: BackupStatusWords.title(status, server: server),
+                                detail: BackupStatusWords.detail(status, server: server))
+                        .accessibilityIdentifier("server.backupStatus")
+                } else {
+                    Color.clear.frame(height: 0)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .accessibilityHidden(true)
+                }
+            }
+            .environment(\.defaultMinListRowHeight, 0)
+            .onChange(of: isVisible ? job.status : nil, initial: true) { _, status in
+                if let status { lastStatus = status }
+            }
         }
     }
 
