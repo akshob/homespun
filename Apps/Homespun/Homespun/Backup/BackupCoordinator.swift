@@ -808,7 +808,8 @@ final class BackupCoordinator {
                     if work.isEmpty {
                         if driver != nil { continue }
                         guard !schedulingPaused, let context else { break }
-                        if let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow()) {
+                        if continuous,
+                           let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow()) {
                             try await Task.sleep(for: .seconds(max(0.1, min(1, retry.timeIntervalSince(retryNow())))))
                             continue
                         }

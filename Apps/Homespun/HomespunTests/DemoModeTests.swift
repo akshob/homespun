@@ -130,6 +130,7 @@ import UIKit
         private let beforeVerify: @Sendable (BackupAPI.Version) async -> Void
         private let delegatesMotion: Bool
         private let chunkLimit: Int64?
+        private let waitForReadyOnCompletion: Bool
         private let appendBarrier: OneShotBarrier?
         private var appendFailure: URLError.Code?
         private var changesFailure: URLError.Code?
@@ -143,6 +144,7 @@ import UIKit
 
         init(_ base: any BackupRemote, delaysReady: Bool = false, delegatesMotion: Bool = false,
              chunkLimit: Int64? = nil, appendBarrier: OneShotBarrier? = nil,
+             waitForReadyOnCompletion: Bool = false,
              appendFailure: URLError.Code? = nil,
              beforeVerify: @escaping @Sendable (BackupAPI.Version) async -> Void = { _ in }) {
             self.base = base
@@ -150,6 +152,7 @@ import UIKit
             released = !delaysReady
             self.delegatesMotion = delegatesMotion
             self.chunkLimit = chunkLimit
+            self.waitForReadyOnCompletion = waitForReadyOnCompletion
             self.appendBarrier = appendBarrier
             self.appendFailure = appendFailure
             self.beforeVerify = beforeVerify
@@ -210,7 +213,14 @@ import UIKit
             return next
         }
         func completeUpload(_ uploadID: UUID) async throws -> BackupAPI.Receipt {
-            let receipt = try await base.completeUpload(uploadID)
+            var receipt = try await base.completeUpload(uploadID)
+            if waitForReadyOnCompletion {
+                let deadline = Date().addingTimeInterval(20)
+                while ![BackupAPI.CompactState.ready, .held, .failed].contains(receipt.compact), Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                    receipt = try await base.status(receipt.requestID)
+                }
+            }
             completedUploads += 1
             return delivery(receipt)
         }
@@ -445,7 +455,7 @@ import UIKit
         let chunkLimit = Int64(max(1_024, min(65_536, minimumSize / 32)))
         var controlled: ControlledRemote?
         try await withAdmissionJob(fixture: fixture, remote: { remote in
-            let wrapper = ControlledRemote(remote, chunkLimit: chunkLimit)
+            let wrapper = ControlledRemote(remote, chunkLimit: chunkLimit, waitForReadyOnCompletion: true)
             controlled = wrapper
             return wrapper
         }) { _, job, _ in
@@ -504,6 +514,32 @@ import UIKit
             #expect(await job.enqueue([photos[2].id]) == [photos[2].id])
             try await eventually { job.status.counts.total == 1 }
             #expect(job.status.isActive && job.status.counts.originalsSafe == 0)
+        }
+    }
+
+    @Test func oneContinuedOpportunitySurvivesRetryAndServerOnlyWork() async throws {
+        var remote: ControlledRemote?
+        try await withAdmissionJob(remote: { base in
+            let controlled = ControlledRemote(base, delaysReady: true, appendFailure: .timedOut)
+            remote = controlled
+            return controlled
+        }) { fixture, job, _ in
+            let controlled = try #require(remote), photo = try sample(fixture.session.library, "photo")
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            var ended = false
+            let opportunity = Task {
+                defer { ended = true }
+                try await job.runOpportunity(continuous: true)
+            }
+            defer { opportunity.cancel() }
+            try await eventually { job.waitingForServer && !job.isRunning }
+            #expect(job.status.isActive && !ended && job.queueProblem == nil)
+            try await eventually { job.status.phase == .waitingForServer }
+            #expect(!job.isRunning && !ended && job.status.counts.originalsSafe == 1)
+            await controlled.release()
+            try await opportunity.value
+            try await eventually { job.status.phase == .done }
+            #expect(ended && job.status.counts.copiesSaved == 1 && job.queueProblem == nil)
         }
     }
 
