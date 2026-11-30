@@ -38,6 +38,9 @@ final class LongRun {
     @discardableResult
     func begin(items: Int, server: String) -> Outcome {
         guard items >= Self.minimumItems, runID == nil else { return .notNeeded }
+        #if targetEnvironment(simulator)
+        return .unavailable("Continued processing is not available in the simulator.")
+        #else
         let runID = UUID()
         let identifier = Self.prefix + "." + runID.uuidString.prefix(8).lowercased()
         var registered = false
@@ -74,6 +77,7 @@ final class LongRun {
         }
         self.runID = runID
         return .started
+        #endif
     }
 
     /// iOS calls the launch and expiration handlers on its own queue. A closure written in this
