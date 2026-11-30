@@ -1426,6 +1426,43 @@ private func abandonedPhotoHandoff(_ files: BackupFiles, operationID: UUID,
     #expect(try await fixture.store.reservations().count == 2)
 }
 
+@Test func dormantUploadsDoNotConsumeTransferSlots() async throws {
+    let fixture = try await BackupStoreFixture.make()
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let store = fixture.store, resource = try #require(try await store.resources(fixture.operationID).first)
+    let session = BackupStore.TransferSession(id: UUID(), bindingID: fixture.binding.id,
+        identifier: "foreground.slots", installationID: UUID())
+    try await store.registerSession(session)
+    var transfers: [BackupStore.Transfer] = []
+    for _ in 0..<3 {
+        let transfer = BackupStore.Transfer(id: UUID(), operationID: fixture.operationID, epoch: 1,
+            sessionID: session.id, kind: .upload, version: fixture.receipt.version, expected: fixture.original,
+            resourceID: resource.fileID, uploadID: UUID())
+        try await store.stageTransfer(transfer)
+        try await store.startTransfer(transfer.id)
+        try await store.finishTransfer(transfer.id, state: .unknown)
+        transfers.append(transfer)
+    }
+    let policy = BackupSpacePolicy(maximumTransientBytes: 1_000, minimumAvailableBytes: 0,
+        finalizationReserveBytes: 0, maximumTransfers: 3)
+    let reservation = BackupStore.Reservation(id: UUID(), operationID: fixture.operationID, epoch: 1,
+        stage: .upload, futureBytes: 0, systemCopyBytes: 0, taskSlots: 1, transferID: UUID())
+    try await store.reserveSpace(reservation, policy: policy, observation: .init(availableBytes: 1_000, transientBytes: 0))
+    var download = reservation
+    download.id = UUID(); download.transferID = UUID(); download.stage = .finalization
+    try await store.reserveSpace(download, policy: policy, observation: .init(availableBytes: 1_000, transientBytes: 0))
+    try await store.releaseReservation(reservation.id)
+    try await store.releaseReservation(download.id)
+    for transfer in transfers { try await store.startTransfer(transfer.id) }
+    await #expect(throws: BackupSpaceFailure.transferLimit) {
+        try await store.reserveSpace(download, policy: policy, observation: .init(availableBytes: 1_000, transientBytes: 0))
+    }
+    try await store.finishVerifiedUploads(fixture.operationID)
+    #expect(try await store.transfers().allSatisfy { $0.state == .completed })
+    try await store.releaseOriginalSpools(fixture.operationID)
+    #expect(try await store.claimCleanup().map(\.fileID) == [resource.fileID])
+}
+
 @Test func workspaceBudgetFailsClosedForUnknownCapacityAndOverflow() async throws {
     let fixture = try await BackupStoreFixture.make()
     defer { try? FileManager.default.removeItem(at: fixture.directory) }

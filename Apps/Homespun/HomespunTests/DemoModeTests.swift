@@ -133,6 +133,8 @@ import UIKit
         private let appendBarrier: OneShotBarrier?
         private var appendFailure: URLError.Code?
         private var changesFailure: URLError.Code?
+        private var completedUploads = 0
+        private(set) var downloadsBeforeUploadsFinished: [Int] = []
         private var released: Bool
         private(set) var held = 0
         private(set) var verified: [BackupAPI.Version] = []
@@ -207,14 +209,19 @@ import UIKit
             appends.append((uploadID, offset, bytes.count))
             return next
         }
-        func completeUpload(_ uploadID: UUID) async throws -> BackupAPI.Receipt { delivery(try await base.completeUpload(uploadID)) }
+        func completeUpload(_ uploadID: UUID) async throws -> BackupAPI.Receipt {
+            let receipt = try await base.completeUpload(uploadID)
+            completedUploads += 1
+            return delivery(receipt)
+        }
         func snapshot(continuation: String?) async throws -> BackupAPI.Snapshot {
             var page = try await base.snapshot(continuation: continuation)
             page.receipts = page.receipts.map { delivery($0) }
             return page
         }
         func download(generation: UUID, resource: ServerAPI.CompactResource, to file: URL) async throws -> HTTPURLResponse {
-            try await base.download(generation: generation, resource: resource, to: file)
+            downloadsBeforeUploadsFinished.append(completedUploads)
+            return try await base.download(generation: generation, resource: resource, to: file)
         }
         func downloadOriginal(version: BackupAPI.Version, requestID: UUID,
                               resource: ServerAPI.ResourceDescriptor, to file: URL) async throws -> HTTPURLResponse {
@@ -349,10 +356,12 @@ import UIKit
         #expect(result.operations.isEmpty, "A stale producer must not create even a durable admission")
     }
 
-    private func withAdmissionJob(
+    private func withAdmissionJob(fixture supplied: Fixture? = nil,
+        remote: @MainActor (any BackupRemote) -> any BackupRemote = { $0 },
         _ exercise: @MainActor (Fixture, CompactJob, BackupBindingContext) async throws -> Void
     ) async throws {
-        let fixture = try await Fixture.make()
+        let fixture: Fixture
+        if let supplied { fixture = supplied } else { fixture = try await Fixture.make() }
         let settings = AppSettings(defaults: fixture.session.defaults, photos: fixture.session.library,
             tokens: fixture.session.tokens, session: fixture.session.server.clientSession, isDemo: true)
         let client = try await fixture.pairedClient()
@@ -367,7 +376,8 @@ import UIKit
             job.onPhaseChange = nil
         }
         do {
-            let context = try await settings.backupContext(store: job.ledger.store, namespace: job.ledger.namespace)
+            var context = try await settings.backupContext(store: job.ledger.store, namespace: job.ledger.namespace)
+            context.remote = remote(context.remote)
             let policy = try await settings.backupSpacePolicy(store: job.ledger.store)
             try await job.coordinator.activate(context, policy: policy)
             try await eventually { job.queueLoaded }
@@ -408,6 +418,92 @@ import UIKit
             _ = try await job.coordinator.admit([photo.id], compact: true, trigger: .manual)
             try await eventually { events.contains("local") }
             #expect(Array(events.prefix(3)) == ["admitted", "changed", "local"])
+        }
+    }
+
+    @Test func manyMultiQuantumVideosBackUpWithoutQueueProblem() async throws {
+        let media = try DemoTestMedia.makeRoot()
+        var ownsMedia = false
+        defer { if !ownsMedia { try? FileManager.default.removeItem(at: media) } }
+        var samples: [DemoSample] = []
+        var minimumSize = Int.max
+        for index in 0..<6 {
+            let original = media.appendingPathComponent("video-\(index).mov")
+            let compact = media.appendingPathComponent("compact-\(index).mov")
+            try await Synthetic.video(at: original, .init(width: 800 + index * 2, height: 600,
+                frames: 60, bitrate: 8_000_000, audioChannels: 1))
+            try await Synthetic.video(at: compact, .init(width: 160, height: 120,
+                frames: 60, bitrate: 96_000, audioChannels: 1))
+            minimumSize = min(minimumSize, try PhotoLibrary.size(of: original))
+            samples.append(DemoSample(name: "video-\(index)", kind: "video", date: "2024-05-0\(index + 1)T12:00:00Z",
+                width: 800 + index * 2, height: 600, seconds: 2,
+                files: ["video": original.lastPathComponent], compact: ["video": compact.lastPathComponent]))
+        }
+        try JSONEncoder().encode(samples).write(to: media.appendingPathComponent("samples.json"))
+        let fixture = Fixture(media: media, ownsMedia: true)
+        ownsMedia = true
+        let chunkLimit = Int64(max(1_024, min(65_536, minimumSize / 32)))
+        var controlled: ControlledRemote?
+        try await withAdmissionJob(fixture: fixture, remote: { remote in
+            let wrapper = ControlledRemote(remote, chunkLimit: chunkLimit)
+            controlled = wrapper
+            return wrapper
+        }) { _, job, _ in
+            let remote = try #require(controlled)
+            let handler = job.coordinator.event
+            var slotRefusals = 0
+            job.coordinator.event = { event in
+                if case .deferred(_, let error) = event, (error as? BackupSpaceFailure) == .transferLimit { slotRefusals += 1 }
+                handler(event)
+                #expect(job.status.problem == nil && job.status.isVisible)
+            }
+            let localWork = job.coordinator.localWork
+            var observedLeaseGap = false
+            job.coordinator.localWork = { count in
+                localWork(count)
+                if count == 0, job.status.counts.copiesSaved < 6 {
+                    observedLeaseGap = true
+                    #expect(job.status.isActive && job.status.problem == nil)
+                }
+            }
+            job.setVisible(true)
+            #expect(await job.enqueue(samples.map(\.id)) == Set(samples.map(\.id)))
+            var safe = 0, saved = 0
+            let deadline = Date().addingTimeInterval(90)
+            while Date() < deadline, job.status.phase != .done {
+                #expect(job.status.isActive && job.status.problem == nil && job.queueProblem == nil)
+                #expect(job.status.counts.total == 6)
+                #expect(job.status.counts.originalsSafe >= safe && job.status.counts.copiesSaved >= saved)
+                safe = job.status.counts.originalsSafe; saved = job.status.counts.copiesSaved
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(job.status.phase == .done && job.status.counts.copiesSaved == 6)
+            #expect(slotRefusals == 0 && observedLeaseGap)
+            #expect(await remote.downloadsBeforeUploadsFinished.contains { $0 < 6 })
+            #expect(try await job.ledger.store.transfers().allSatisfy { $0.state.terminal })
+            job.coordinator.event = handler
+        }
+    }
+
+    @Test func admissionsKeepRunMembershipAcrossLeaseGapsAndResetAfterDone() async throws {
+        try await withAdmissionJob { fixture, job, _ in
+            let photos = Array(fixture.session.library.samples.filter { $0.kind == "photo" }.prefix(3))
+            try #require(photos.count == 3)
+            #expect(await job.enqueue([photos[0].id]) == [photos[0].id])
+            try await eventually { job.status.counts.total == 1 }
+            #expect(job.status.isActive && !job.isRunning)
+            #expect(await job.enqueue([photos[1].id]) == [photos[1].id])
+            try await eventually { job.status.counts.total == 2 }
+            #expect(await job.enqueue([photos[1].id]) == [photos[1].id])
+            #expect(job.status.counts.total == 2)
+            try await job.runOpportunity()
+            job.setVisible(true)
+            try await eventually { job.status.phase == .done }
+            #expect(job.status.counts.total == 2)
+            job.setVisible(false)
+            #expect(await job.enqueue([photos[2].id]) == [photos[2].id])
+            try await eventually { job.status.counts.total == 1 }
+            #expect(job.status.isActive && job.status.counts.originalsSafe == 0)
         }
     }
 
@@ -677,11 +773,11 @@ import UIKit
                 try await eventually { await remote.held == attempt }
                 #expect(!job.isRunning && controller.ready.count == 0 && controller.finished == nil)
                 #expect(job.hasPendingWork && job.hasRemoteWork && !controller.showsRemoteNotice)
-                guard case .backingUp(_, _, let detail, nil)? = AccessoryLadder.pick(controller.accessoryInputs) else {
+                guard case .backingUp(let status, _, nil)? = AccessoryLadder.pick(controller.accessoryInputs) else {
                     Issue.record("Server waiting must keep the progress row without inventing a ready offer")
                     break
                 }
-                #expect(detail == "Processing on \(controller.serverName)")
+                #expect(status.isActive && status.counts.serverQueued + status.counts.serverProcessing == 1)
                 #expect(job.measuresBackupFrames)
             }
             try await eventually { await clock.waiting == 1 }
@@ -747,7 +843,7 @@ import UIKit
             #expect(await job.enqueue([photo.id]) == [photo.id])
             try await eventually {
                 let waiting = await clock.waiting
-                return job.waitingForServer && !job.isRunning && waiting == 1
+                return job.waitingForServer && job.status.isActive && waiting == 1
             }
             #expect(job.queueProblem == nil && job.hasPendingWork)
             let operation = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first)
@@ -1266,13 +1362,13 @@ import UIKit
         try await eventually { model.job.hasPendingWork && model.library.ready.count == 1 }
         #expect(!model.job.measuresBackupFrames, "A background opportunity must not own a foreground frame window")
         #expect(!model.library.showsRemoteNotice)
-        guard case .backingUp(_, _, let detail, let offer)? = AccessoryLadder.pick(model.library.accessoryInputs) else {
+        guard case .backingUp(let status, _, let offer)? = AccessoryLadder.pick(model.library.accessoryInputs) else {
             Issue.record("The ready photo must be offered while the video is still processing")
             await model.library.stopAndWait()
             try await model.closeDemoStore()
             return
         }
-        #expect(detail == "Processing on \(model.library.serverName)")
+        #expect(status.isActive && status.counts.serverQueued + status.counts.serverProcessing == 1)
         #expect(offer?.count == 1)
         let firstOffer = try #require(currentOffer())
         #expect(firstOffer.originals == [photo.id])
