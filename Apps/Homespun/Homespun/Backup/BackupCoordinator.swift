@@ -787,7 +787,7 @@ final class BackupCoordinator {
         }
     }
 
-    func runOpportunity(continuous: Bool = false) async throws {
+    func runOpportunity(continuous: Bool = false, keepWaiting: @MainActor () -> Bool = { true }) async throws {
         guard !retired, !suspended else { throw CancellationError() }
         let id = UUID()
         opportunityIDs.insert(id)
@@ -812,7 +812,8 @@ final class BackupCoordinator {
                             try await Task.sleep(for: .seconds(max(0.1, min(1, retry.timeIntervalSince(retryNow())))))
                             continue
                         }
-                        if continuous, try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace) {
+                        if continuous, keepWaiting(),
+                           try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace) {
                             try await Task.sleep(for: .seconds(1))
                             try await resultSync.synchronize(context)
                             continue

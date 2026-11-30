@@ -262,7 +262,10 @@ final class CompactJob {
     private func recomputeStatus() {
         guard !retired, suppliedCompactor == nil else { return }
         let now = Date()
-        let ids = runOperations.union(admissionSeeds.keys)
+        let bindingID = coordinator.context?.binding.id
+        let ids = Set(runOperations.filter { id in
+            projected[id]?.bindingID == bindingID && projected[id]?.origin == activeOrigin
+        }).union(admissionSeeds.keys)
         let members = ids.map { id in
             admissionSeeds[id] != nil && !runOperations.contains(id) ? .init(bucket: .selected)
                 : statusMembers[id] ?? .init(bucket: .selected)
@@ -445,6 +448,8 @@ final class CompactJob {
                     let old = items[index].state, superseded = State.notYet("An earlier request is preserved; a newer selection owns this item.")
                     if runOperations.contains(oldID) { updateProgress(&progress, old: old, new: superseded) }
                     items[index].state = superseded
+                    statusMembers[oldID] = .init(bucket: .failed, isVideo: items[index].symbol == PhotoLibrary.Kind.video.symbol,
+                        originalSafe: projected[oldID]?.backup == .retained)
                 }
             }
             currentOperationByItem[operation.itemID] = operation.id
@@ -467,6 +472,7 @@ final class CompactJob {
             else { compactInProgress.remove(operation.itemID) }
             let previous = positions[operation.id].map { items[$0].state }
             let joinsRun = !runOperations.contains(operation.id)
+                && operation.origin == activeOrigin && operation.bindingID == coordinator.context?.binding.id
                 && (!state.isFinished || queueLoaded && previous == nil || admissionSeeds[operation.id] != nil)
             if joinsRun { runOperations.insert(operation.id) }
             let index: Int
@@ -658,7 +664,7 @@ final class CompactJob {
     func runOpportunity(continuous: Bool = false) async throws {
         guard !settings.needsBackupUpdate else { return }
         try await ensureContext()
-        try await coordinator.runOpportunity(continuous: continuous)
+        try await coordinator.runOpportunity(continuous: continuous, keepWaiting: { self.status.isActive })
     }
 
     func setVisible(_ visible: Bool) {

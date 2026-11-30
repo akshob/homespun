@@ -295,6 +295,9 @@ struct FirstTaskPage: View {
     }
 
     private var status: String {
+        if job.status.isVisible {
+            return BackupStatusWords.title(job.status, server: name) + " · " + BackupStatusWords.detail(job.status, server: name)
+        }
         if finished, saved.isEmpty { return "Compact copies · 0 of \(ids.count)" }
         let (original, compact) = bytes
         var text = "Backing up · \(min(done + (finished ? 0 : 1), ids.count)) of \(ids.count)"
