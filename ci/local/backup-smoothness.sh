@@ -88,7 +88,7 @@ xcrun simctl addmedia "$SIM" "${PHOTOS[@]}" "${VIDEOS[@]}"
 
 export HOMESPUN_DATA=$DATA HOMESPUN_ORIGINALS=$DATA/originals HOMESPUN_HOST=127.0.0.1 \
     HOMESPUN_PORT=$PORT HOMESPUN_NAME="Home Mac (test)" HOMESPUN_PUBLIC_URL=https://127.0.0.1:$PORT \
-    HOMESPUN_VIDEO_WORKERS=1 HOMESPUN_PHOTO_WORKERS=1
+    HOMESPUN_VIDEO_WORKERS=${VIDEO_WORKERS:-2} HOMESPUN_PHOTO_WORKERS=1
 "$SERVER_BIN" certificate > "$RESULT/certificate.txt"
 PIN=$(sed -n 's/^curl: --pinnedpubkey //p' "$RESULT/certificate.txt")
 [[ -n $PIN ]] || { print -u2 "No test-server TLS pin."; exit 2; }
@@ -147,6 +147,21 @@ xcrun xcresulttool get test-results tests --path "$RESULT/BackupSmoothness.xcres
 xcrun xcresulttool get test-results summary --path "$RESULT/BackupSmoothness.xcresult" > "$RESULT/summary.json" || true
 xcrun xcresulttool export attachments --path "$RESULT/BackupSmoothness.xcresult" \
     --output-path "$RESULT/attachments" > "$RESULT/attachment-export.log" 2>&1 || true
+if [[ -f $RESULT/attachments/manifest.json ]]; then
+    python3 - "$RESULT" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import sys
+
+result = Path(sys.argv[1])
+manifest = json.loads((result / "attachments/manifest.json").read_text())
+for test in manifest:
+    for attachment in test["attachments"]:
+        if "backup-smoothness-timeline" in attachment.get("suggestedHumanReadableName", ""):
+            shutil.copyfile(result / "attachments" / attachment["exportedFileName"], result / "timeline.txt")
+PY
+fi
 grep -E 'SMOOTH |error:|Test Case.*(passed|failed|skipped)|TEST (SUCC|FAIL)' "$RESULT/xcodebuild.log" \
     > "$RESULT/timeline-and-failures.txt" || true
 cat "$RESULT/timeline-and-failures.txt"

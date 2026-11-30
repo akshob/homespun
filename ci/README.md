@@ -29,6 +29,7 @@ Its status checks span the entire manual selection, including remote encoding an
 `TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
 `CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
 backup behaviour is changed. The normal run needs no debugger.
+The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial encoder backlog.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
