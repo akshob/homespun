@@ -45,7 +45,8 @@ accessory are checked separately: one remaining stable must not mask flicker in 
 `HOMESPUN_AGENT_SOURCE` and `HOMESPUN_AGENT_DD` select owned scratch paths.
 `HOMESPUN_UI_CLASS` selects a regression class (or class/method); `HOMESPUN_SEED_MODE=standard`
 uses an existing read-only synthetic seed folder, and `HOMESPUN_RECENT_COUNT=3` adds recent
-full-size fixtures for Compact Later. Every local launch disables discovery and validates
+full-size fixtures for Compact Later (`HOMESPUN_RECENT_SEED_COUNT=1` accounts for an already-recent
+seed video, matching `ci/later.sh`). Every local launch disables discovery and validates
 loopback-only pairing before launch. Active status identifiers are `job.progress` and
 `activity.now`; terminal Done uses `job.done` and `activity.done`, with `activity.phase`
 carrying the durable phase. The reproduction still requires constant totals, monotonic

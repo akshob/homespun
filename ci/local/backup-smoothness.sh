@@ -107,8 +107,10 @@ for n in {1..30}; do
 done
 fi
 RECENT=${HOMESPUN_RECENT_COUNT:-0}
+RECENT_SEED=${HOMESPUN_RECENT_SEED_COUNT:-0}
 if (( RECENT > 0 )); then
-    for ((n=1; n<=RECENT; n++)); do
+    (( RECENT >= RECENT_SEED )) || exit 2
+    for ((n=1; n<=RECENT-RECENT_SEED; n++)); do
         source=$BASE/media/smooth-photo-3072-v1-IMG_$(printf '%05d' $n).JPG
         [[ -s $source ]] || { print -u2 "Generate the smooth fixtures before recent media."; exit 2; }
         recent=$MEDIA/recent-$PORT-$n.JPG
