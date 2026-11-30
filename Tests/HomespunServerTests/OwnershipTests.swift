@@ -29,6 +29,7 @@ func catalogOwnershipReleasesWhileChildrenSpawn() async throws {
                         await progress.start()
                         first = false
                     }
+                    await Task.yield()
                 }
             }
         }
