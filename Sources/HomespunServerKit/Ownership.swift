@@ -11,6 +11,7 @@ import Darwin
 
 /// Serving and offline imports share this advisory lock. Never unlink the lock file: another
 /// process may already have it open. Pairing/device inspection does not take this lease.
+/// Explicitly unlock before closing: a concurrently spawned child can briefly share the descriptor.
 final class ServerOwnership: @unchecked Sendable {
     struct Busy: Error, CustomStringConvertible {
         var description: String {
@@ -31,7 +32,10 @@ final class ServerOwnership: @unchecked Sendable {
         self.descriptor = descriptor
     }
 
-    deinit { close(descriptor) }
+    deinit {
+        flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
 }
 
 /// In-process lock order: asset claim -> originals placement/read lease -> catalog transaction.

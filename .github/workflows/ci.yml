@@ -2,7 +2,7 @@
 # folded, iPhone Duo open in every pose) and the server's package tests on macOS; the website goes
 # live when it changed. One run at a time: a running one finishes, and only the newest waiting
 # merge runs next. A failure opens (or updates) the "main is failing" issue; a pass closes it.
-# Run workflow tests any branch: UI runs none, quick, full, a single regression lane, or package only.
+# Run workflow tests any branch: build only, UI runs, a single regression lane, or package only.
 name: CI
 
 on:
@@ -37,6 +37,7 @@ jobs:
       telemetry: ${{ steps.plan.outputs.telemetry }}
       site: ${{ steps.plan.outputs.site }}
       app: ${{ steps.plan.outputs.app }}
+      unit: ${{ steps.plan.outputs.unit }}
       package: ${{ steps.plan.outputs.package }}
       ui: ${{ steps.plan.outputs.ui }}
     steps:
@@ -64,6 +65,7 @@ jobs:
       telemetry: ${{ needs.plan.outputs.telemetry == 'true' }}
       site: ${{ needs.plan.outputs.site == 'true' }}
       app: ${{ needs.plan.outputs.app == 'true' }}
+      unit: ${{ needs.plan.outputs.unit != 'false' }}
       package: ${{ needs.plan.outputs.package == 'true' }}
       ui: ${{ needs.plan.outputs.ui }}
       retry: true

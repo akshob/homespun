@@ -42,7 +42,7 @@ class WatchPlanTests(unittest.TestCase):
 
 
 class PackagePlanTests(unittest.TestCase):
-    def test_build_runs_app_build_and_units_without_unrelated_jobs(self):
+    def test_build_runs_only_the_app_build(self):
         result = plan({"MODE": "manual", "UI_INPUT": "build"}, [])
         self.assertTrue(result["app"])
         self.assertEqual(result["ui"], [])
@@ -55,6 +55,20 @@ class PackagePlanTests(unittest.TestCase):
         self.assertEqual(result["ui"], [])
         for key in ("server", "telemetry", "site", "app"):
             self.assertFalse(result[key], key)
+
+    def test_build_only_compiles_bundles_without_running_other_suites(self):
+        result = plan({"MODE": "manual", "UI_INPUT": "build"}, [])
+        self.assertTrue(result["app"])
+        self.assertEqual(result["ui"], [])
+        for key in ("server", "telemetry", "site", "package", "unit"):
+            self.assertFalse(result[key], key)
+
+    def test_existing_modes_keep_their_app_unit_tests(self):
+        for env in ({"MODE": "manual", "UI_INPUT": "none"},
+                    {"MODE": "manual", "UI_INPUT": "duo-grid"},
+                    {"MODE": "pr", "DRAFT": "true"}, {"MODE": "main"}):
+            with self.subTest(env=env):
+                self.assertTrue(plan(env, ["Apps/Homespun/project.yml"])["unit"])
 
 
 class TargetedUIPlanTests(unittest.TestCase):

@@ -11,6 +11,7 @@ on:
       telemetry: {type: boolean, default: false, description: The telemetry Worker's tests}
       site: {type: boolean, default: false, description: The website's checks}
       app: {type: boolean, default: false, description: macOS build and the app's unit tests}
+      unit: {type: boolean, default: true, description: Run app unit tests after the build}
       package: {type: boolean, default: false, description: The package's tests on macOS}
       ui: {type: string, default: "[]", description: UI runs (ci/lane.sh) as a JSON list}
       retry: {type: boolean, default: true, description: A failed UI run gets one more try}
@@ -172,6 +173,7 @@ jobs:
   unit:
     name: App unit tests
     needs: build
+    if: inputs.unit
     runs-on: xcode-27
     timeout-minutes: 45
     env:
