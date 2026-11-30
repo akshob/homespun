@@ -143,6 +143,19 @@ extension BackupStore {
         }
     }
 
+    func unfinishedUploadOperations(bindingID: UUID) throws -> Set<UUID> {
+        try readState { connection in
+            let rows = try connection.rows("""
+                SELECT DISTINCT t.operation FROM transfers t JOIN operations o ON o.id = t.operation
+                JOIN lineages l ON l.current_operation = o.id
+                WHERE o.binding = ? AND o.desired = 'active' AND o.backup IN ('uploading','verifying')
+                AND coalesce(json_extract(CAST(o.body AS TEXT),'$.attention'),0) = 0
+                AND t.status NOT IN ('completed','failed') AND json_extract(CAST(t.body AS TEXT),'$.kind') = 'upload'
+                """, [.text(bindingID.uuidString)])
+            return try Set(rows.compactMap { UUID(uuidString: try $0.text("operation")) })
+        }
+    }
+
     func nextDeviceRetry(binding: Binding, namespace: String, now: Date) throws -> Date? {
         try readState { connection in
             let row = try connection.rows("""

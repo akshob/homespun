@@ -68,7 +68,7 @@ final class BackupCoordinator {
     var progress: @MainActor (UUID, String) -> Void = { _, _ in }
     var localWork: @MainActor (Int) -> Void = { _ in }
     enum Event {
-        case deferred(BackupStore.Stage, any Error)
+        case deferred(UUID, BackupStore.Stage, any Error)
         case itemFailed(UUID, any Error)
         case syncFailed(any Error)
         case recovered
@@ -278,7 +278,7 @@ final class BackupCoordinator {
                         var operations = try await store.deviceRunnable(stage, binding: context.binding,
                             namespace: namespace, limit: 200, now: retryNow()).filter { active[$0.id] == nil }
                         if stage == .upload {
-                            let started = Set(try await store.transfers().filter { $0.kind == .upload && !$0.state.terminal }.map(\.operationID))
+                            let started = try await store.unfinishedUploadOperations(bindingID: context.binding.id)
                             var continuing = operations.filter { started.contains($0.id) }
                             if let last = uploadOrder, let position = continuing.firstIndex(where: { $0.id == last }) {
                                 continuing = Array(continuing.dropFirst(position + 1)) + Array(continuing.prefix(position + 1))
@@ -335,20 +335,23 @@ final class BackupCoordinator {
                 do {
                     if AppSettings.isCancellation(error) || Task.isCancelled {
                         try await store.deferLease(lease)
-                    } else if error is BackupSpaceFailure {
-                        let delay: TimeInterval = (error as? BackupSpaceFailure) == .transferLimit ? 1 : 30
+                    } else if let space = error as? BackupSpaceFailure {
+                        let delay: TimeInterval = space == .transferLimit ? 1 : 30
+                        if space != .transferLimit { retryAttempts[operation.id] = 0 }
                         try await store.deferLease(lease, until: retryNow().addingTimeInterval(delay))
-                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) deferred \(delay, privacy: .public)s: \(Telemetry.Event.code(error), privacy: .public)")
-                        event(.deferred(lease.stage, error))
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) deferred \(delay, privacy: .public)s: \(String(describing: space), privacy: .public)")
+                        event(.deferred(operation.id, lease.stage, error))
                     } else if ServerClient.isTransient(error) {
                         let attempt = retryAttempts[operation.id, default: 0]
                         let delays: [TimeInterval] = [5, 15, 30, 60, 120, 300]
                         retryAttempts[operation.id] = min(attempt + 1, delays.count - 1)
                         try await store.deferLease(lease, until: retryNow().addingTimeInterval(delays[min(attempt, delays.count - 1)]))
                         AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) retry \(attempt + 1, privacy: .public): \(Telemetry.Event.code(error), privacy: .public)")
-                        if !retired, !suspended, generation == mine { event(.deferred(lease.stage, error)) }
+                        if !retired, !suspended, generation == mine { event(.deferred(operation.id, lease.stage, error)) }
                     } else if error is BackupDatabase.Failure || error is BackupDatabase.RollbackFailure {
-                        event(.deferred(lease.stage, error))
+                        retryAttempts[operation.id] = 0
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) storage deferred: \(Telemetry.Event.code(error), privacy: .public)")
+                        event(.deferred(operation.id, lease.stage, error))
                         try await store.deferLease(lease, until: Date().addingTimeInterval(30))
                     } else {
                         let current = try await store.operation(operation.id)

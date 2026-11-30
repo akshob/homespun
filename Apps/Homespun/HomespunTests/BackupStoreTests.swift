@@ -1463,6 +1463,18 @@ private func abandonedPhotoHandoff(_ files: BackupFiles, operationID: UUID,
     #expect(try await store.claimCleanup().map(\.fileID) == [resource.fileID])
 }
 
+@Test func retryNowClearsTheActualDeviceDeferral() async throws {
+    let fixture = try await BackupStoreFixture.make()
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    let lease = try #require(try await fixture.store.claim(fixture.operationID, stage: .finalization))
+    let retry = Date().addingTimeInterval(3_600)
+    try await fixture.store.deferLease(lease, until: retry)
+    #expect(try await fixture.store.nextDeviceRetry(binding: fixture.binding, namespace: "photos", now: Date()) == retry)
+    try await fixture.store.clearDeferrals(bindingID: fixture.binding.id)
+    #expect(try await fixture.store.operation(fixture.operationID)?.notBefore == nil)
+    #expect(try await fixture.store.deviceRunnable(.finalization, binding: fixture.binding, namespace: "photos").map(\.id) == [fixture.operationID])
+}
+
 @Test func workspaceBudgetFailsClosedForUnknownCapacityAndOverflow() async throws {
     let fixture = try await BackupStoreFixture.make()
     defer { try? FileManager.default.removeItem(at: fixture.directory) }

@@ -213,7 +213,7 @@ final class StatusPublisher {
     }
 
     private func schedule() {
-        pending?.cancel()
+        guard pending == nil else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }

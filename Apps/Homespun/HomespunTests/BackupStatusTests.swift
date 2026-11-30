@@ -91,4 +91,14 @@ struct BackupStatusTests {
             now: start.addingTimeInterval(2)).status
         #expect(reversed.phase == .uploading && reversed.isActive && reversed.counts.originalsSafe == 1)
     }
+
+    @Test func widgetsKeepTheRunInsteadOfReplacingItWithAReachabilityCheck() {
+        var snapshot = StatusSnapshot.sample(now: start)
+        snapshot.server?.reachable = false
+        snapshot.backupProgress = .init(phase: "uploading", safe: 3, total: 6, copiesSaved: 1, title: "Backing up 4 of 6")
+        #expect(StatusWords.headline(snapshot, now: start, watch: false) == "Backing up 4 of 6")
+        #expect(StatusWords.link(snapshot) == .activity)
+        #expect(StatusWords.spoken(snapshot, now: start, watch: true).contains("3 of 6 safe"))
+        #expect(StatusStore.decode(StatusStore.encode(snapshot)!) == snapshot)
+    }
 }

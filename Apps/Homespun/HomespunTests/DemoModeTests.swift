@@ -453,7 +453,7 @@ import UIKit
             let handler = job.coordinator.event
             var slotRefusals = 0
             job.coordinator.event = { event in
-                if case .deferred(_, let error) = event, (error as? BackupSpaceFailure) == .transferLimit { slotRefusals += 1 }
+                if case .deferred(_, _, let error) = event, (error as? BackupSpaceFailure) == .transferLimit { slotRefusals += 1 }
                 handler(event)
                 #expect(job.status.problem == nil && job.status.isVisible)
             }

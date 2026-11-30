@@ -90,6 +90,7 @@ final class CompactJob {
     @ObservationIgnored private var statusMembers: [UUID: BackupStatusFacts.Member] = [:]
     @ObservationIgnored private var spaceCanFreeItself = true
     @ObservationIgnored private var spaceStalledSince: Date?
+    @ObservationIgnored private var spaceDeferredIDs = Set<UUID>()
     @ObservationIgnored var onPhaseChange: (@MainActor () -> Void)?
     @ObservationIgnored var onRunFinished: (@MainActor () -> Void)?
     @ObservationIgnored var onBindingChanged: (@MainActor () -> Void)?
@@ -221,12 +222,17 @@ final class CompactJob {
         transient = nil
         statusProblem = nil
         spaceStalledSince = nil
+        spaceDeferredIDs = []
         recomputeStatus()
     }
 
     private func handle(_ event: BackupCoordinator.Event) {
         switch event {
-        case .deferred(_, let error): classifyProblem(error)
+        case .deferred(let id, _, let error):
+            if let space = error as? BackupSpaceFailure, space == .workingSpaceRequired || space == .capacityUnavailable {
+                spaceDeferredIDs.insert(id)
+            }
+            classifyProblem(error)
         case .itemFailed(_, let error): classifyProblem(error, itemFailed: true)
         case .syncFailed(let error): showQueueProblem(error)
         case .recovered: queueRecovered()
@@ -245,6 +251,7 @@ final class CompactJob {
             if wait == .workingSpace, spaceStalledSince == nil { spaceStalledSince = now }
             waitingForServer = wait == .connection || wait == .serverBusy
         case .needsPerson(let problem):
+            transient = nil
             statusProblem = problem
             queueProblem = problem.message
             waitingForServer = false
@@ -262,11 +269,14 @@ final class CompactJob {
         }
         spaceCanFreeItself = ids.contains { id in
             guard let operation = projected[id] else { return false }
-            return operation.backup != .retained && operation.manifest != nil && !operation.attention && operation.desired == .active
+            return !spaceDeferredIDs.contains(id) && !operation.attention && operation.desired == .active
+                && (operation.backup != .retained && operation.manifest != nil
+                    || operation.backup == .retained && operation.wantsCompact
+                        && ![.held, .failed].contains(operation.compact) && operation.delivery != .importedVerified)
         }
         var problem = statusProblem
         if transient?.wait == .workingSpace {
-            if spaceCanFreeItself || activeLeases > 0 { spaceStalledSince = nil }
+            if spaceCanFreeItself { spaceStalledSince = nil }
             else if spaceStalledSince == nil { spaceStalledSince = now }
             if let since = spaceStalledSince, now.timeIntervalSince(since) >= 60 {
                 problem = .init(title: "More working space is needed",
@@ -275,7 +285,11 @@ final class CompactJob {
                 queueProblem = problem?.message
             }
         }
-        let allDeferred = !ids.isEmpty && ids.allSatisfy { id in
+        let openIDs = ids.filter { id in
+            guard let member = statusMembers[id] else { return true }
+            return ![BackupStatusFacts.Bucket.saved, .kept, .failed, .paused].contains(member.bucket)
+        }
+        let allDeferred = !openIDs.isEmpty && openIDs.allSatisfy { id in
             guard let operation = projected[id] else { return false }
             return operation.notBefore.map { $0 > now } ?? false
         }
@@ -297,7 +311,7 @@ final class CompactJob {
                 self?.recomputeStatus()
             }
         }
-        if status.phase.usesDevice, !settings.isDemo {
+        if status.phase.usesDevice, !suspended, !settings.isDemo {
             LongRun.shared.ensureRun(items: status.counts.total, server: settings.server?.name ?? "your server")
         }
         if status.phase == .idle || status.phase == .done || status.phase == .paused {
@@ -663,6 +677,7 @@ final class CompactJob {
 
     func suspendAndWait() async {
         suspended = true
+        statusDeadline?.cancel()
         updateBackupFrames()
         contextWork?.cancel()
         coordinator.suspend()
@@ -708,6 +723,8 @@ final class CompactJob {
         queueProblem = nil
         statusProblem = nil
         transient = nil
+        spaceDeferredIDs = []
+        spaceStalledSince = nil
         runOperations = []
         runIDs = []
         status = BackupStatus()

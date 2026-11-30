@@ -76,7 +76,10 @@ struct ActivityTab: View {
                                 case .retry:
                                     Button("Try Again") { job.retryQueueNow() }.accessibilityIdentifier("queue.retry")
                                 case .freeUpSpace:
-                                    Button("Review Working Space") { model.router.tab = .server }
+                                    Text("Free space in Settings → General → iPhone Storage, then retry this saved selection.")
+                                        .font(.footnote).foregroundStyle(Theme.secondaryLabel)
+                                    if model.library.ready.count > 0 { Button("Review Ready Copies", action: freeUp) }
+                                    Button("Try Again") { job.retryQueueNow() }.accessibilityIdentifier("queue.retry")
                                 case .openServer, .updateServer:
                                     Button("Check Server") { model.router.tab = .server }
                                 case .review:
@@ -86,14 +89,14 @@ struct ActivityTab: View {
                             }
                         }
                         if !attention.isEmpty {
-                        NavigationLink(value: Route.attention) {
-                            ActivityRow(symbol: "exclamationmark.triangle.fill", tint: Theme.red,
-                                        title: "\(attention.count) need\(attention.count == 1 ? "s" : "") attention",
-                                        detail: AttentionCause.group(attention, server: model.library.serverName)
-                                            .first?.cause.title)
-                        }
-                        .accessibilityIdentifier("activity.attention")
-                        .sidebarRow(Route.attention)
+                            NavigationLink(value: Route.attention) {
+                                ActivityRow(symbol: "exclamationmark.triangle.fill", tint: Theme.red,
+                                            title: "\(attention.count) need\(attention.count == 1 ? "s" : "") attention",
+                                            detail: AttentionCause.group(attention, server: model.library.serverName)
+                                                .first?.cause.title)
+                            }
+                            .accessibilityIdentifier("activity.attention")
+                            .sidebarRow(Route.attention)
                         }
                     }
                     .listRowBackground(Theme.card)
@@ -253,7 +256,7 @@ private struct NowCard: View {
         let run = job.runProgress
         let status = job.status, counts = status.counts
         let done = counts.originalsSafe, total = counts.total
-        let fraction = total == 0 ? 0 : Double(done + counts.copiesSaved) / Double(total * 2)
+        let fraction = status.phase == .done ? 1 : total == 0 ? 0 : min(1, Double(done + counts.copiesSaved + counts.kept) / Double(total * 2))
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 ProgressRing(fraction: fraction)
@@ -270,20 +273,20 @@ private struct NowCard: View {
                 // One glass capsule holding both controls.
                 if status.phase.usesDevice || status.phase == .paused {
                     HStack(spacing: 0) {
-                    if job.isPaused || status.phase == .paused {
-                        Button { job.resume() } label: { control("Continue", "play.fill") }
-                            .accessibilityIdentifier("activity.resume")
-                    } else {
-                        Button { job.pause() } label: { control("Pause", "pause.fill") }
-                            .accessibilityIdentifier("activity.pause")
+                        if job.isPaused || status.phase == .paused {
+                            Button { job.resume() } label: { control("Continue", "play.fill") }
+                                .accessibilityIdentifier("activity.resume")
+                        } else {
+                            Button { job.pause() } label: { control("Pause", "pause.fill") }
+                                .accessibilityIdentifier("activity.pause")
+                        }
+                        Button { confirmingStop = true } label: { control("Stop", "stop.fill") }
+                            .accessibilityIdentifier("activity.stop")
                     }
-                    Button { confirmingStop = true } label: { control("Stop", "stop.fill") }
-                        .accessibilityIdentifier("activity.stop")
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Theme.label)
-                .padding(.horizontal, 4)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.label)
+                    .padding(.horizontal, 4)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
             }
             ProgressView(value: fraction).tint(Theme.accent).accessibilityHidden(true)

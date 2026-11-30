@@ -21,7 +21,7 @@ final class LongRun {
     private var episodeRequested = false
 
     func ensureRun(items: Int, server: String) {
-        guard items >= Self.minimumItems, !episodeRequested else { return }
+        guard items >= Self.minimumItems, !episodeRequested, runID == nil else { return }
         episodeRequested = true
         begin(items: items, server: server)
     }
@@ -156,7 +156,7 @@ final class LongRun {
             }
             let fraction = progress.current == nil ? 0
                 : Self.fraction(step: job.currentMessage, seconds: Date().timeIntervalSince(stepStarted))
-            reported = max(reported, Int64(status.counts.originalsSafe + status.counts.copiesSaved) * 100 + Int64(fraction * 100))
+            reported = max(reported, Int64(status.counts.originalsSafe + status.counts.copiesSaved + status.counts.kept) * 100 + Int64(fraction * 100))
             task.progress.totalUnitCount = Int64(max(status.counts.total, 1)) * 200
             task.progress.completedUnitCount = min(reported, task.progress.totalUnitCount)
             let server = job.settings.server?.name ?? "your server"

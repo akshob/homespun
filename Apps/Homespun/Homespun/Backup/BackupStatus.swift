@@ -116,7 +116,8 @@ struct BackupStatusFacts: Sendable {
             result.phase = .blocked
         } else if facts.paused || result.counts.paused > 0 && !canProgress {
             result.phase = .paused
-        } else if facts.preparing || !facts.members.isEmpty && facts.members.allSatisfy({ $0.bucket == .selected }) {
+        } else if facts.preparing && facts.members.isEmpty
+                    || !facts.members.isEmpty && facts.members.allSatisfy({ $0.bucket == .selected }) {
             result.phase = .preparing
         } else if facts.members.contains(where: { $0.bucket == .selected || $0.bucket == .uploading }) {
             result.phase = .uploading
@@ -178,6 +179,7 @@ enum BackupStatusWords {
         }
     }
     static func detail(_ status: BackupStatus, server: String) -> String {
+        if status.phase == .blocked, let problem = status.problem { return problem.message }
         if let wait = status.wait {
             switch wait {
             case .connection: return "Waiting for the connection. Your selection is saved."
@@ -226,6 +228,7 @@ enum BackupProblemClassifier {
         if itemFailed { return .item }
         let action: BackupStatus.Problem.Action
         if let server = error as? ServerClient.Failure, server.status == 401 { action = .openServer }
+        else if error is BackupStageFailure || error is BackupStore.Failure { action = .review }
         else if error is BackupDatabase.Failure || error is BackupDatabase.RollbackFailure { action = .review }
         else if let server = error as? ServerClient.Failure,
                 server.code == BackupAPI.ErrorCode.unsupportedPreview || server.code == BackupAPI.ErrorCode.historyChanged { action = .updateServer }

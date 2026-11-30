@@ -123,6 +123,7 @@ final class LibraryController {
         library.onChange = nil
         library.stopObserving()
         pendingRebuild?.cancel()
+        finishedRefresh?.cancel()
         legacyCheckTask?.cancel()
         deferredLegacyProjection = nil
         restoreTask?.cancel()
@@ -140,6 +141,7 @@ final class LibraryController {
         await copyFinder.stopAndWait()
         await legacyCheckTask?.value
         await pendingRebuild?.value
+        await finishedRefresh?.value
         if operations > 0 { await withCheckedContinuation { retirementWaiters.append($0) } }
         await job.history?.load()
         await job.history?.flush()
@@ -148,6 +150,7 @@ final class LibraryController {
     func suspendAndWait() async {
         suspended = true
         pendingRebuild?.cancel()
+        finishedRefresh?.cancel()
         legacyCheckTask?.cancel()
         restoreTask?.cancel()
         await job.suspendAndWait()
@@ -155,6 +158,7 @@ final class LibraryController {
         await copyFinder.suspendAndWait()
         await legacyCheckTask?.value
         await pendingRebuild?.value
+        await finishedRefresh?.value
         if operations > 0 { await withCheckedContinuation { retirementWaiters.append($0) } }
         await job.history?.flush()
     }
