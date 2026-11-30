@@ -155,10 +155,13 @@ struct LibraryView: View, Equatable {
             let new = GridData(state: state, filter: filter, media: kind, months: months)
             return (new, GridChange.between(old, new), SectionCounts.Delta(from: previousCounts, to: new))
         }.value
-        releaseInBackground(old)
-        guard !Task.isCancelled else { return }
-        counts.apply(delta)
-        store.apply(new, change: change)
+        releaseInBackground((consume old, consume previousCounts, consume state, consume months, consume kind))
+        guard !Task.isCancelled else {
+            releaseInBackground((consume new, consume change, consume delta))
+            return
+        }
+        counts.apply(consume delta)
+        store.apply(consume new, change: consume change)
         if ready {
             dataReady = true
             build.key = key
@@ -697,7 +700,7 @@ final class SectionCounts {
         let oldCells = comparisonCells
         comparisonCells = delta.snapshot.cells
         restoring = delta.snapshot.restoring
-        releaseInBackground(oldCells)
+        releaseInBackground(consume oldCells)
         guard delta.changed else { return releaseInBackground(delta) }
         changedSections.formUnion(delta.changedSections)
         let oldOpen = open
@@ -705,7 +708,7 @@ final class SectionCounts {
         let old = selectable
         selectable = delta.snapshot.selectable
         version &+= 1
-        releaseInBackground((oldOpen, old))
+        releaseInBackground((consume oldOpen, consume old))
     }
 }
 
