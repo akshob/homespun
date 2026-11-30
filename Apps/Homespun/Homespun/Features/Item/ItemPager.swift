@@ -147,6 +147,8 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
     /// Paging, for the performance monitor.
     private var moving = false
     private var front = false
+    private var autopage: Task<Void, Never>?
+    private var autopaging = false
 
     init(ids: [String], start: String) {
         self.ids = ids
@@ -206,11 +208,13 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
         super.viewDidAppear(animated)
         front = true
         refresh()
+        startAutopageIfAsked()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         front = false
+        autopage?.cancel()
         playback?.pause()
     }
 
@@ -332,7 +336,7 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
             images.keep(ids: ids, around: page, item: item)
         }
         // Moved by VoiceOver or code rather than a finger: shown at once.
-        if !scrollView.isTracking, !scrollView.isDecelerating { show(page) }
+        if !autopaging, !scrollView.isTracking, !scrollView.isDecelerating { show(page) }
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { landed(scrollView) }
@@ -367,7 +371,7 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard !moving else { return }
         moving = true
-        PerfMonitor.shared.scrollBegan()
+        PerfMonitor.shared.framesBegan("paging")
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -384,7 +388,38 @@ final class ItemPagerController: UIViewController, UICollectionViewDataSource, U
     private func settled() {
         guard moving else { return }
         moving = false
-        PerfMonitor.shared.scrollEnded()
+        PerfMonitor.shared.framesEnded("paging")
+    }
+
+    private func startAutopageIfAsked() {
+        guard PerfMonitor.shared.enabled, ProcessInfo.processInfo.arguments.contains("-perfAutopage"),
+              autopage == nil else { return }
+        autopage = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let self, self.front else { return }
+            let monitor = PerfMonitor.shared
+            self.autopaging = true
+            defer { self.autopaging = false }
+            for _ in 0..<12 {
+                guard !Task.isCancelled, self.front, self.index > 0 else {
+                    monitor.note(["autopage": -1])
+                    return
+                }
+                let from = self.collectionView.contentOffset.x
+                let to = self.layout.geometry.offset(of: self.index - 1)
+                monitor.framesBegan("autopage")
+                await monitor.animate(seconds: 0.35) { fraction in
+                    let eased = (1 - cos(fraction * .pi)) / 2
+                    self.collectionView.contentOffset.x = from + (to - from) * eased
+                }
+                self.landed(self.collectionView)
+                // Include the page's title, toolbar and final layout in the measured interval.
+                await monitor.animate(seconds: 1.0 / 60) { _ in }
+                monitor.framesEnded("autopage")
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            }
+            monitor.note(["autopage": 1])
+        }
     }
 }
 
