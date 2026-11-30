@@ -29,6 +29,7 @@ The harness records the UI timeline, result bundle and app/server logs under `re
 then deletes its fresh simulator and test-server data and stops its recorded server PID.
 This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
 Its status checks span the entire manual selection, including remote encoding and import.
+Like CI, it uses the built `.xctestrun` directly instead of resolving SwiftPM again.
 `TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
 `CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
 backup behaviour is changed. It attaches only after pairing and selection, never during app

@@ -12,6 +12,9 @@ PORT=${2:-8890}
 ROOT=$BASE/src
 DD=$BASE/dd
 SERVER_BIN=$ROOT/.build/release/homespun-server
+SPECS=("$DD/Build/Products"/Homespun_*iphonesimulator*.xctestrun(N))
+(( ${#SPECS} == 1 )) || { print -u2 "Build-for-testing must produce exactly one simulator .xctestrun."; exit 2; }
+SPEC=$SPECS[1]
 DATA=$BASE/servers/$PORT
 RESULT=$BASE/results/$(date -u +%Y%m%dT%H%M%SZ)-$PORT
 MEDIA=$BASE/media
@@ -133,12 +136,13 @@ cd "$ROOT/Apps/Homespun"
 TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
 TEST_RUNNER_HOMESPUN_SMOOTH_UPLOAD_PACING="${UPLOAD_PACING:-1048576,200}" \
-    xcodebuild test-without-building -project Homespun.xcodeproj -scheme Homespun \
-    -destination "id=$SIM" -derivedDataPath "$DD" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
+    xcodebuild test-without-building -xctestrun "$SPEC" \
+    -destination "id=$SIM" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
     -only-testing:HomespunUITests/BackupSmoothnessUITests \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1100 -maximum-test-execution-time-allowance 1100 \
     > "$RESULT/xcodebuild.log" 2>&1 & TESTPID=$!
+print -r -- "$TESTPID" > "$RESULT/test-pid.txt"
 if [[ ${TRACE_QUEUE_ERRORS:-0} == 1 ]]; then
     # Optional read-only, one-shot debugger evidence. The exact app job belongs to this UDID,
     # not an app-name process search (which could attach to somebody else's simulator).
