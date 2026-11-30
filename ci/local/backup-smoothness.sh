@@ -132,6 +132,7 @@ cd "$ROOT/Apps/Homespun"
 # Omitting BOTH repetition options means one execution, with no automatic retries.
 TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
+TEST_RUNNER_HOMESPUN_SMOOTH_UPLOAD_PACING="${UPLOAD_PACING:-1048576,200}" \
     xcodebuild test-without-building -project Homespun.xcodeproj -scheme Homespun \
     -destination "id=$SIM" -derivedDataPath "$DD" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
     -only-testing:HomespunUITests/BackupSmoothnessUITests \
@@ -146,7 +147,7 @@ if [[ ${TRACE_QUEUE_ERRORS:-0} == 1 ]]; then
             appPID=$(xcrun simctl spawn "$SIM" launchctl list | awk \
                 'index($3, "UIKitApplication:photos.homespun.app.dev[") == 1 && $1 ~ /^[0-9]+$/ {print $1}')
             if [[ $appPID == <-> ]]; then
-                xcrun lldb --batch --attach-pid "$appPID" --source "$ROOT/ci/local/backup-smoothness.lldb" \
+                PYTHONDONTWRITEBYTECODE=1 xcrun lldb --batch --attach-pid "$appPID" --source "$ROOT/ci/local/backup-smoothness.lldb" \
                     > "$RESULT/queue-error-backtrace.log" 2>&1 & tracePID=$!
                 print -r -- "$tracePID" > "$RESULT/trace-pid.txt"
                 wait "$tracePID"

@@ -33,6 +33,9 @@ Its status checks span the entire manual selection, including remote encoding an
 `CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
 backup behaviour is changed. The normal run needs no debugger.
 The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial encoder backlog.
+The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
+`UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
+accessory are checked separately: one remaining stable must not mask flicker in the other.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then

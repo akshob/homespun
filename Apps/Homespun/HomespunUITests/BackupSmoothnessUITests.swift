@@ -12,6 +12,9 @@ final class BackupSmoothnessUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
+        if let pacing = environment["HOMESPUN_SMOOTH_UPLOAD_PACING"] {
+            app.launchEnvironment["HOMESPUN_TEST_UPLOAD_PACING"] = pacing
+        }
         app.launch()
         app.pair(address: address, code: code)
         guard app.gridItems().firstMatch.waitForExistence(timeout: 30) else {
@@ -63,6 +66,9 @@ final class BackupSmoothnessUITests: XCTestCase {
         var absentSince: Date?
         var lastAbsentSample: Date?
         var longestAbsence: TimeInterval = 0
+        var activityAbsentSince: Date?
+        var activityLastAbsent: Date?
+        var longestActivityAbsence: TimeInterval = 0
         var maximumCount = 0
         var firstTotal: Int?
         var completed = false
@@ -133,6 +139,19 @@ final class BackupSmoothnessUITests: XCTestCase {
                 lastAbsentSample = observed
                 if let absentSince { longestAbsence = max(longestAbsence, observed.timeIntervalSince(absentSince)) }
             }
+            if tab == "Activity", now.isEmpty, workRemains, firstAppearance != nil {
+                if activityAbsentSince == nil { activityAbsentSince = observed }
+                activityLastAbsent = observed
+                if let activityAbsentSince {
+                    longestActivityAbsence = max(longestActivityAbsence, observed.timeIntervalSince(activityAbsentSince))
+                }
+            } else {
+                if let activityAbsentSince, let activityLastAbsent {
+                    noteGap(activityAbsentSince, activityLastAbsent, started, &timeline, &violations, component: "Activity status")
+                }
+                activityAbsentSince = nil
+                activityLastAbsent = nil
+            }
 
             // Remote encodes are NOT completion. Activity's global remote row covers off-screen
             // items; a final filter census proves all selected items have verified, finished copies.
@@ -165,19 +184,24 @@ final class BackupSmoothnessUITests: XCTestCase {
         if let absentSince, let lastAbsentSample, !completed {
             noteGap(absentSince, lastAbsentSample, started, &timeline, &violations)
         }
+        if let activityAbsentSince, let activityLastAbsent {
+            noteGap(activityAbsentSince, activityLastAbsent, started, &timeline, &violations, component: "Activity status")
+        }
         timeline.append("completed=\(completed); selected=\(selected); final=\(finalCounts); "
-            + "longest absence=\(longestAbsence); largest actual sample gap=\(largestSampleGap)")
+            + "longest accessory absence=\(longestAbsence); longest Activity absence=\(longestActivityAbsence); "
+            + "largest actual sample gap=\(largestSampleGap)")
         XCTAssertNotNil(firstAppearance, "A manual backup never showed its status accessory.")
         XCTAssertLessThanOrEqual(longestAbsence, 1.5, "Running status disappeared while selected work remained.")
+        XCTAssertLessThanOrEqual(longestActivityAbsence, 1.5, "Activity's Backing up status disappeared while selected work remained.")
         XCTAssertTrue(violations.isEmpty, violations.sorted().joined(separator: "\n"))
         XCTAssertTrue(completed, "The \(selected)-item selection did not finish within 15 minutes; final=\(finalCounts).")
     }
 
     private func noteGap(_ from: Date, _ to: Date, _ started: Date, _ timeline: inout [String],
-                         _ violations: inout Set<String>) {
+                         _ violations: inout Set<String>, component: String = "Accessory") {
         let duration = to.timeIntervalSince(from)
         guard duration > 1.5 else { return }
-        let message = String(format: "Accessory hidden %.3f–%.3f (%.3f s) while work remained.",
+        let message = String(format: "%@ hidden %.3f–%.3f (%.3f s) while work remained.", component,
                              from.timeIntervalSince(started), to.timeIntervalSince(started), duration)
         timeline.append(message)
         violations.insert(message)

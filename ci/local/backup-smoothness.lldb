@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-breakpoint set --func-regex 'CompactJob.showQueueProblem' --one-shot true
-breakpoint command add 1
-frame variable error
-thread backtrace
-continue
-DONE
+command script import ../../ci/local/backup_smoothness_trace.py
+breakpoint set --func-regex 'CompactJob.showQueueProblem'
+breakpoint command add --python-function backup_smoothness_trace.trace 1
 continue
