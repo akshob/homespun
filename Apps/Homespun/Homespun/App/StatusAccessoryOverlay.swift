@@ -42,10 +42,12 @@ private struct AccessoryContent: View {
                 if shown {
                     AccessoryInsets { layout = $0 }.allowsHitTesting(false)
                 }
-                if shown, bounds.width > 0, bounds.height > 100 {
+                // Warm the glass/layout before a run without exposing an idle progress control.
+                if bounds.width > 0, bounds.height > 100 {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        StatusAccessory(status: status, serverName: model.library.serverName,
+                        StatusAccessory(status: status ?? .backingUp(BackupStatus(phase: .preparing),
+                                        server: model.library.serverName, offer: nil), serverName: model.library.serverName,
                                         width: width, open: open, currentFreeUpOffer: { model.library.freeUpOffer })
                             // A sidebar changes the available width without resizing the window.
                             .id([proxy.size.width, proxy.size.height, width])
@@ -54,6 +56,9 @@ private struct AccessoryContent: View {
                     }
                     .frame(width: bounds.width, height: bounds.height)
                     .offset(x: bounds.minX, y: bounds.minY - 8)
+                    .opacity(shown ? 1 : 0)
+                    .allowsHitTesting(shown)
+                    .accessibilityHidden(!shown)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
