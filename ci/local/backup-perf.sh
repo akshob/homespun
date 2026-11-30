@@ -12,7 +12,7 @@ RESULT=$BASE/results/perf-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$RESULT" "$DD"
 cd "$ROOT/Apps/Homespun"
 SIM=""; SERVER=""; OWNS_DATA=0
-TRACEWATCH=""; PAGINGWATCH=""; LAUNCHWATCH=""
+TRACEWATCH=""; PAGINGWATCH=""; TRACE_READY=""
 DATA=$BASE/servers/8899
 record_host() {
     {
@@ -47,10 +47,17 @@ cleanup() {
     set +e
     [[ -n $TRACEWATCH ]] && kill "$TRACEWATCH" 2>/dev/null
     [[ -n $PAGINGWATCH ]] && kill "$PAGINGWATCH" 2>/dev/null
-    [[ -n $LAUNCHWATCH ]] && kill "$LAUNCHWATCH" 2>/dev/null
     for record in "$RESULT"/trace-*-pid.txt(N); do
         local pid=$(cat "$record")
         kill "$pid" 2>/dev/null
+        for attempt in {1..30}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null
+            print "stopped unresponsive owned trace PID: $pid" >> "$RESULT/cleanup.log"
+        fi
     done
     record_host after
     if [[ -n $SERVER ]]; then
@@ -178,10 +185,32 @@ trace_test() {
         sleep 0.1
     done
     [[ $pid == <-> ]] || return 2
+    local notification="photos.homespun.perf.$SIM.$name" listener=""
+    if [[ $name == backup && -n $TRACE_READY ]]; then
+        /usr/bin/notifyutil -1 "$notification" > "$RESULT/trace-started-$name.log" 2>&1 & listener=$!
+        print "$listener" > "$RESULT/trace-notify-$name-pid.txt"
+        sleep 0.1
+    fi
     xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit "${seconds}s" \
+        --notify-tracing-started "$notification" \
         --output "$RESULT/$name.trace" > "$RESULT/trace-$name.log" 2>&1 &
     local tracePID=$!
     print "$tracePID" > "$RESULT/trace-$name-pid.txt"
+    if [[ -n $listener ]]; then
+        local started=$SECONDS
+        while kill -0 "$listener" 2>/dev/null; do
+            if ! kill -0 "$tracePID" 2>/dev/null || [[ -f $RESULT/test-finished ]] || (( SECONDS - started >= 90 )); then
+                kill "$listener" 2>/dev/null || true
+                wait "$listener" 2>/dev/null || true
+                rm -f "$RESULT/trace-notify-$name-pid.txt"
+                return 2
+            fi
+            sleep 0.1
+        done
+        wait "$listener"
+        rm "$RESULT/trace-notify-$name-pid.txt"
+        touch "$TRACE_READY"
+    fi
     wait "$tracePID"
     rm "$RESULT/trace-$name-pid.txt"
     xcrun xctrace export --input "$RESULT/$name.trace" \
@@ -192,6 +221,7 @@ if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     print "PERF diagnostic trace: excluded from A/B medians" >> "$RESULT/budgets.log"
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test11BackUp* ]]; then
         if grep -q 'func test11BackUpSixtyItemsWhileGridIsStill' "$ROOT/Apps/Homespun/HomespunUITests/PerformanceUITests.swift"; then
+            TRACE_READY=$RESULT/trace-backup-ready
             trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'PERF backup selection ready' 40 & TRACEWATCH=$!
         else
             trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "select.start"' 60 & TRACEWATCH=$!
@@ -200,13 +230,13 @@ if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
         trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
     fi
-    trace_test launch "${HOMESPUN_PERF_TEST:-test01LaunchToGrid}" 'Launch photos.homespun.app' 20 & LAUNCHWATCH=$!
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
 [[ -z ${HOMESPUN_PERF_TEST:-} ]] || SELECTOR+=/$HOMESPUN_PERF_TEST
 TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:8899 TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST_RUNNER_HOMESPUN_PERF=1 \
+TEST_RUNNER_HOMESPUN_PERF_TRACE_READY_FILE="$TRACE_READY" \
     xcodebuild test-without-building -xctestrun "$SPECS[1]" -destination "id=$SIM" \
     "-only-testing:$SELECTOR" -parallel-testing-enabled NO \
     -resultBundlePath "$RESULT/Performance.xcresult" > "$RESULT/ui.log" 2>&1 || code=$?
@@ -216,5 +246,4 @@ grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" >> "$RESULT/
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
 [[ -n $TRACEWATCH ]] && { wait "$TRACEWATCH" || true; TRACEWATCH=""; }
 [[ -n $PAGINGWATCH ]] && { wait "$PAGINGWATCH" || true; PAGINGWATCH=""; }
-[[ -n $LAUNCHWATCH ]] && { wait "$LAUNCHWATCH" || true; LAUNCHWATCH=""; }
 exit $code

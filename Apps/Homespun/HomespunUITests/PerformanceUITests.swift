@@ -187,8 +187,14 @@ final class PerformanceUITests: XCTestCase {
         XCTAssertEqual(selected, 60)
         XCTAssertTrue(app.hasScreen("60 Selected", timeout: 5))
         print("PERF backup selection ready")
-        // Let diagnostic profilers attach before the measured admission and frame windows.
-        sleep(5)
+        if let file = environment["HOMESPUN_PERF_TRACE_READY_FILE"], !file.isEmpty {
+            let deadline = Date().addingTimeInterval(90)
+            while !FileManager.default.fileExists(atPath: file), Date() < deadline { usleep(100_000) }
+            guard FileManager.default.fileExists(atPath: file) else {
+                return XCTFail("The diagnostic profiler did not start; no backup window was measured.")
+            }
+        }
+        sleep(2)
         let before = monitor()
         tapBarButton("compact.selected")
         let progress = app.descendants(matching: .any)["job.progress"].firstMatch

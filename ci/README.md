@@ -67,7 +67,9 @@ before cloning. After the final measurement, shut down and delete that exact sou
 and remove the marker. Keep result bundles and launch/budget logs for comparisons.
 `HOMESPUN_AGENT_PERF_DD` selects owned derived data; `HOMESPUN_PERF_TEST` selects one existing
 test without changing its assertions, and `HOMESPUN_PERF_TRACE=1` captures a bounded Time
-Profiler trace of UI launch, paging and backup on the measured simulator's exact app PID. Traced runs
+Profiler trace of paging and backup on the measured simulator's exact app PID. Backup admission
+waits for the profiler's recording-started notification, keeping attachment outside the frame window.
+Traced runs
 are diagnostic only, never included in A/B medians. `host-before.txt` and `host-after.txt`
 record load, CPU consumers and booted simulators. The harness waits up to ten minutes for
 no other booted simulator and one-minute load below half the CPU count
