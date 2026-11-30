@@ -472,10 +472,10 @@ struct PerfMonitorLabel: UIViewRepresentable {
         label.alpha = 0.01
         label.isAccessibilityElement = true
         label.accessibilityIdentifier = "perf.monitor"
-        label.accessibilityLabel = PerfMonitor.shared.summary
+        label.report(PerfMonitor.shared.summary)
         if PerfMonitor.shared.enabled {
             PerfMonitor.shared.observers[context.coordinator.observer] = { [weak label] in
-                label?.accessibilityLabel = PerfMonitor.shared.summary
+                label?.report(PerfMonitor.shared.summary)
             }
         }
         return label
@@ -492,21 +492,33 @@ struct PerfMonitorLabel: UIViewRepresentable {
     }
 
     final class SnapshotLabel: UILabel {
+        private var reporting = false
+
+        func report(_ text: String) {
+            reporting = true
+            accessibilityLabel = text
+            reporting = false
+        }
+
+        private func queried() {
+            if !reporting { PerfMonitor.shared.snapshotRead() }
+        }
+
         override var intrinsicContentSize: CGSize { CGSize(width: 1, height: 1) }
         override var accessibilityIdentifier: String? {
-            get { PerfMonitor.shared.snapshotRead(); return super.accessibilityIdentifier }
+            get { queried(); return super.accessibilityIdentifier }
             set { super.accessibilityIdentifier = newValue }
         }
         override var accessibilityLabel: String? {
-            get { PerfMonitor.shared.snapshotRead(); return super.accessibilityLabel }
+            get { queried(); return super.accessibilityLabel }
             set { super.accessibilityLabel = newValue }
         }
         override var accessibilityFrame: CGRect {
-            get { PerfMonitor.shared.snapshotRead(); return super.accessibilityFrame }
+            get { queried(); return super.accessibilityFrame }
             set { super.accessibilityFrame = newValue }
         }
         override var isAccessibilityElement: Bool {
-            get { PerfMonitor.shared.snapshotRead(); return super.isAccessibilityElement }
+            get { queried(); return super.isAccessibilityElement }
             set { super.isAccessibilityElement = newValue }
         }
     }
