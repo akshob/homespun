@@ -234,6 +234,12 @@ final class CompactJob {
             }
             classifyProblem(error)
         case .itemFailed(_, let error): classifyProblem(error, itemFailed: true)
+        case .leaseEnded(let id):
+            if runProgress.current?.asset == projected[id]?.itemID {
+                runProgress.current = nil
+                currentMessage = ""
+                recomputeStatus()
+            }
         case .syncFailed(let error): showQueueProblem(error)
         case .recovered: queueRecovered()
         }

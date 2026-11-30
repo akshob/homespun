@@ -135,7 +135,7 @@ struct BackupStatusFacts: Sendable {
             if now >= deadline { result.wait = transient.wait }
             else { deadlines.append(deadline) }
         }
-        result.hadActiveLease = facts.activeLeases > 0
+        result.hadActiveLease = facts.activeLeases > 0 && facts.current != nil
         if let current = facts.current, facts.activeLeases > 0 {
             result.current = current
             result.currentUntil = now.addingTimeInterval(2)

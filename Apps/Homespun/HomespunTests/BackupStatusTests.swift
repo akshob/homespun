@@ -43,6 +43,20 @@ struct BackupStatusTests {
         #expect(BackupStatusWords.detail(waiting, server: "Home Mac").contains("28 videos"))
     }
 
+    @Test func anEndedCurrentItemExpiresEvenWhileAnotherLeaseRuns() {
+        let members = [BackupStatusFacts.Member(bucket: .uploading), .init(bucket: .uploading)]
+        let active = BackupStatusFacts.derive(.init(members: members, activeLeases: 2, current: "Uploading 100%"),
+            previous: .init(), now: start).status
+        let ended = BackupStatusFacts.derive(.init(members: members, activeLeases: 1),
+            previous: active, now: start.addingTimeInterval(1))
+        #expect(ended.status.current == "Uploading 100%" && ended.nextDeadline == start.addingTimeInterval(3))
+        let stillRunning = BackupStatusFacts.derive(.init(members: members, activeLeases: 1),
+            previous: ended.status, now: start.addingTimeInterval(2)).status
+        let expired = BackupStatusFacts.derive(.init(members: members, activeLeases: 1),
+            previous: stillRunning, now: start.addingTimeInterval(3)).status
+        #expect(expired.current == nil && expired.isActive && expired.phase == .uploading)
+    }
+
     @MainActor @Test func transientAndSlotErrorsNeverRed() {
         #expect(BackupProblemClassifier.classify(BackupSpaceFailure.transferLimit) == .ignore)
         for code in [URLError.Code.timedOut, .networkConnectionLost, .notConnectedToInternet] {

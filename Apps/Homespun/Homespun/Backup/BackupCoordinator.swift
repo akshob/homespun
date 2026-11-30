@@ -70,6 +70,7 @@ final class BackupCoordinator {
     enum Event {
         case deferred(UUID, BackupStore.Stage, any Error)
         case itemFailed(UUID, any Error)
+        case leaseEnded(UUID)
         case syncFailed(any Error)
         case recovered
     }
@@ -371,6 +372,7 @@ final class BackupCoordinator {
             }
             active[operation.id] = nil
             localWork(active.count)
+            event(.leaseEnded(operation.id))
             await changed([operation.id])
             if !retired, generation == mine {
                 drive()
