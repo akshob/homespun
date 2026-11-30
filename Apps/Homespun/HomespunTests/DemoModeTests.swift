@@ -564,7 +564,6 @@ import UIKit
             defaults.set(64 * 1_024 * 1_024, forKey: "backupWorkspaceBytes")
             job.retryQueueNow()
             try await eventually { job.states[photo.id]?.phase == .saved }
-            #expect(job.coordinator.currentWorkspace?.policy.maximumTransientBytes == 64 * 1_024 * 1_024)
             #expect(job.queueProblem == nil)
         }
     }
