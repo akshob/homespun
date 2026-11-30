@@ -568,8 +568,12 @@ struct LibraryView: View, Equatable {
     }
 
     private func endSelecting() {
-        selecting = false
-        selected.removeAll()
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selecting = false
+            selected.removeAll()
+        }
     }
 
     /// Big runs get a sheet that sets expectations first (02·2.1); small ones just start.
