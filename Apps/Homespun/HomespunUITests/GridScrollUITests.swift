@@ -468,18 +468,14 @@ final class GridScrollUITests: XCTestCase {
     /// Asks `ui.sh` to fold or turn iPhone Duo (nothing elsewhere), then waits until it has.
     @MainActor private func pose(_ name: String) {
         guard let poses else { return }
-        // Let the driver claim an earlier queued request before adding another.
-        let prior = Date().addingTimeInterval(90)
-        while FileManager.default.fileExists(atPath: poses), Date() < prior { usleep(250_000) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: poses), "the previous simulator request didn't finish")
-        guard requestDuoHostAction(name, requestFile: poses, timeout: 90) else { return }
+        guard requestDuoHostAction(name, requestFile: poses) else { return }
         sleep(3)
     }
 
     /// A screenshot by `ui.sh` (XCTest's own shows the cover, black while the Duo is open).
     @MainActor private func shot(_ name: String) {
         guard let poses else { return }
-        requestDuoHostAction("shot \(name)", requestFile: poses, timeout: 30)
+        requestDuoHostAction("shot \(name)", requestFile: poses)
     }
 
     /// Waits until the window's frame is as wanted (a slow machine takes a while to fold or turn).

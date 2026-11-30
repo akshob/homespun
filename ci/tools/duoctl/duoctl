@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -45,18 +46,54 @@ class DuoError(Exception):
     pass
 
 
-def run(args, check=True, capture=True):
-    result = subprocess.run(args, capture_output=capture, text=True)
-    if check and result.returncode != 0:
-        raise DuoError(f"{' '.join(args)} failed:\n{(result.stderr or result.stdout).strip()}")
-    return result
+def event(kind):
+    path = os.environ.get("DUOCTL_EVENTS")
+    if path:
+        with open(path, "a") as events:
+            events.write(f"{os.environ.get('NAME', 'duo')}\tduo.{kind}\t{int(time.time())}\n")
+
+
+def check_request():
+    cancel = os.environ.get("DUOCTL_CANCEL_FILE")
+    if cancel and Path(cancel).exists():
+        raise DuoError("pose request cancelled")
+    deadline = os.environ.get("DUOCTL_DEADLINE")
+    if deadline and time.time() >= float(deadline):
+        raise DuoError("pose request deadline exceeded")
+
+
+def run(args, check=True, capture=True, timeout=30, retries=0):
+    for attempt in range(retries + 1):
+        check_request()
+        deadline = os.environ.get("DUOCTL_DEADLINE")
+        budget = min(timeout, float(deadline) - time.time()) if deadline else timeout
+        started = time.monotonic()
+        try:
+            result = subprocess.run(args, capture_output=capture, text=True, timeout=max(0.01, budget))
+            if check and result.returncode != 0:
+                raise DuoError(f"{' '.join(args)} failed:\n{(result.stderr or result.stdout or '').strip()}")
+            check_request()
+            return result
+        except subprocess.TimeoutExpired:
+            # subprocess.run kills and joins the child before raising.
+            event("call-timeout")
+            error = DuoError(f"{' '.join(args)} timed out after {budget:g} s")
+        except DuoError as failure:
+            error = failure
+        finally:
+            elapsed = time.monotonic() - started
+            if elapsed > 5:
+                print(f"duoctl: call {elapsed:.1f} s: {' '.join(args)}", file=sys.stderr)
+        if attempt == retries:
+            raise error
+        print(f"duoctl: retry read ({error})", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- device lookup
 
 
 def booted_duos():
-    data = json.loads(run(["xcrun", "simctl", "list", "devices", "booted", "-j"]).stdout)
+    data = json.loads(run(["xcrun", "simctl", "list", "devices", "booted", "-j"], retries=1).stdout)
     return [
         device
         for devices in data["devices"].values()
@@ -66,6 +103,19 @@ def booted_duos():
 
 
 def resolve_udid(requested):
+    # A caller's explicit UUID can be checked locally without bootstrapping simctl's full list.
+    if requested and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", requested):
+        devices = Path(os.environ.get("SIMULATOR_DEVICE_SET_PATH",
+                                      Path.home() / "Library/Developer/CoreSimulator/Devices"))
+        try:
+            with (devices / requested / "device.plist").open("rb") as file:
+                device = plistlib.load(file)
+            if isinstance(device, dict) and isinstance(device.get("deviceType"), str) \
+                    and device.get("UDID") == requested and device.get("state") == 3 \
+                    and DUO_DEVICE_TYPE.search(device.get("deviceType", "")) and not device.get("isDeleted"):
+                return requested
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            pass
     duos = booted_duos()
     if requested:
         for device in duos:
@@ -97,21 +147,23 @@ def helper_path():
             "-arch", "arm64", "-mios-simulator-version-min=17.0",
             "-framework", "Foundation", "-framework", "IOKit", "-framework", "CoreMotion",
             str(HELPER_SOURCE), "-o", str(built),
-        ])
-        run(["codesign", "-f", "-s", "-", str(built)])
+        ], timeout=120)
+        run(["codesign", "-f", "-s", "-", str(built)], timeout=120)
         built.replace(binary)
     return binary
 
 
 def helper(udid, *args):
-    return run(["xcrun", "simctl", "spawn", udid, str(helper_path()), *map(str, args)]).stdout
+    return run(["xcrun", "simctl", "spawn", udid, str(helper_path()), *map(str, args)],
+               retries=1 if args == ("hinge-angle",) else 0).stdout
 
 
 # ---------------------------------------------------------------- state
 
 
 def displays(udid):
-    data = json.loads(run(["xcrun", "devicectl", "device", "info", "displays", "-d", udid, "--json-output", "-"]).stdout)
+    data = json.loads(run(["xcrun", "devicectl", "device", "info", "displays", "-d", udid, "--json-output", "-"],
+                          retries=1).stdout)
     return [d for d in data["result"]["displays"] if d.get("name", "").startswith("LCD")]
 
 
@@ -174,18 +226,37 @@ def expected_screen(degrees):
 
 
 def set_hinge(udid, degrees, duration=0):
-    current = hinge_angle(udid)
-    if current is None:
-        helper(udid, "hinge", degrees)
-    else:
-        helper(udid, "hinge-sweep", current, degrees, max(duration, MIN_SWEEP_SECONDS))
     expected = expected_screen(degrees)
-    deadline = time.time() + SCREEN_SWITCH_TIMEOUT
-    while time.time() < deadline:
-        time.sleep(SETTLE_SECONDS)
+
+    def matches(display):
+        return display is not None and (expected is None or
+            ("cover" if display.get("primary") else "inner") == expected)
+
+    for attempt, sweep in enumerate((MIN_SWEEP_SECONDS, 1.0, 2.0)):
+        check_request()
+        current = hinge_angle(udid)
         display = find_active_display(udid)
-        if display is not None and (expected is None or ("cover" if display.get("primary") else "inner") == expected):
+        if current is not None and abs(current - degrees) <= 1 and matches(display):
             return
+        if current is None:
+            if display is None:
+                raise DuoError("no display is active; cannot infer the hinge angle safely")
+            current = 0 if display.get("primary") else 180
+        if attempt:
+            event("hinge-retry")
+            print(f"duoctl: retry {attempt} hinge {degrees:g} (screen did not switch)", file=sys.stderr)
+            helper(udid, "hinge-sweep", current, 90, max(duration, sweep) / 2)
+            current = 90
+        helper(udid, "hinge-sweep", current, degrees, max(duration, sweep) / (2 if attempt else 1))
+        deadline = time.monotonic() + SCREEN_SWITCH_TIMEOUT
+        polls = 0
+        while polls < 4 or time.monotonic() < deadline:
+            check_request()
+            time.sleep(SETTLE_SECONDS)
+            display = find_active_display(udid)
+            polls += 1
+            if matches(display):
+                return
     raise DuoError(f"the {expected} screen did not become active after setting the hinge to {degrees:g}°")
 
 
@@ -200,6 +271,7 @@ def rotate(udid, orientation):
     if active_display(udid).get("currentOrientation") == target:
         return
     for device_orientation in DEVICE_ORIENTATIONS:
+        check_request()
         helper(udid, "orientation", device_orientation)
         time.sleep(SETTLE_SECONDS)
         if active_display(udid).get("currentOrientation") == target:
@@ -319,9 +391,12 @@ def main():
     parser.add_argument("-d", "--device", default=os.environ.get("DUOCTL_UDID"),
                         help="simulator UDID or name (default: the only booted iPhone Duo)")
     parser.add_argument("--version", action="version", version=f"duoctl {VERSION}")
+    parser.add_argument("--quiet", action="store_true", default=os.environ.get("DUOCTL_QUIET") == "1",
+                        help="skip the state read/print after a hinge or rotation change")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    commands.add_parser("state", help="print hinge angle, active screen, orientation and size as JSON")
+    state_cmd = commands.add_parser("state", help="print hinge angle, active screen, orientation and size as JSON")
+    state_cmd.add_argument("--require-open", action="store_true", help="fail unless the inner display is wider than 500 pt")
     for posture in ("open", "close", "half"):
         command = commands.add_parser(posture, help=f"set the hinge to {POSTURES[posture]}°")
         command.add_argument("--duration", type=float, default=0,
@@ -358,16 +433,22 @@ def main():
     try:
         udid = resolve_udid(args.device)
         if args.command == "state":
-            print(json.dumps(state(udid), indent=2))
+            info = state(udid)
+            if args.require_open and (info["activeScreen"] != "inner" or info["sizePoints"][0] <= 500):
+                raise DuoError("the inner screen is not ready (expected width > 500 pt)")
+            print(json.dumps(info, indent=2))
         elif args.command in POSTURES:
             set_hinge(udid, POSTURES[args.command], args.duration)
-            print(json.dumps(state(udid), indent=2))
+            if not args.quiet:
+                print(json.dumps(state(udid), indent=2))
         elif args.command == "hinge":
             set_hinge(udid, args.degrees, args.duration)
-            print(json.dumps(state(udid), indent=2))
+            if not args.quiet:
+                print(json.dumps(state(udid), indent=2))
         elif args.command == "rotate":
             rotate(udid, args.orientation)
-            print(json.dumps(state(udid), indent=2))
+            if not args.quiet:
+                print(json.dumps(state(udid), indent=2))
         elif args.command in ("tap", "long-press"):
             if args.label or args.identifier:
                 x, y = find_element(udid, args.label, args.identifier, args.element_type)

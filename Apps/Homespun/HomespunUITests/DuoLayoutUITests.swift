@@ -631,14 +631,14 @@ final class DuoLayoutUITests: XCTestCase {
 
     /// Asks `ui.sh` to fold or turn the simulator and checks this request's result.
     @MainActor private func pose(_ name: String, file: String) {
-        guard requestDuoHostAction(name, requestFile: file, timeout: 90) else { return }
+        guard requestDuoHostAction(name, requestFile: file) else { return }
         sleep(3)
     }
 
     /// A screenshot by `run-class.sh` (duoctl): XCTest's own shows the cover, black while the Duo is open.
     @MainActor private func attach(_ app: XCUIApplication, _ name: String) {
         guard let file = ProcessInfo.processInfo.environment["DUO_POSE_FILE"] else { return }
-        requestDuoHostAction("shot \(name)", requestFile: file, timeout: 30)
+        requestDuoHostAction("shot \(name)", requestFile: file)
     }
 }
 

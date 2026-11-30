@@ -2,18 +2,23 @@
 
 Every change is validated by GitHub Actions (`.github/workflows`), not by hand. Quick checks gate a
 pull request; the extended suite runs after the merge; everything runs every night.
+Flakes are recorded in the dedicated [CI flake ledger](https://github.com/akshob/homespun/issues/69)
+issue with their stable failure signature and workflow run ID, including tests rescued by retries.
 
 | Workflow | When | What |
 |---|---|---|
 | `pr.yml` | pull request to `main` | quick checks of what it changes (about 20–25 minutes): the server on Linux, the telemetry Worker, the website, the app's build and unit tests (PhotoKit ones included), and two short UI runs side by side: `quick` (iPhone: pair, back up, compare, Keep Original, free up, the viewer, Select All, rename) and `quick-duo` (iPhone Duo open in every pose). Watch, widget, shared-status or project changes also run `watch`. A draft gets the build and unit tests only. `PR / Result` sums it up; `main` requires it. |
 | `ci.yml` | after a merge to `main` | the extended suite: what changed, with every UI run, one per machine: iPhone (`iphone`, `library`, `later`, `copies`, `onboarding`, `telemetry`, `resume`, `oldserver`, `oldapp`, `oldapp-copies`, `oldapp-upgrade`), iPhone Duo (`duo-cover`, `duo-grid`, `duo-open`), Try the Demo on both (`demo`, no server), Apple Watch (`watch`), and the server's package tests on macOS; the website goes live when it changed (environment `website`). One run at a time; only the newest waiting merge runs next. A failure opens or updates the issue "main is failing"; a pass closes it. |
-| `ci.yml` | Run workflow (any branch) | everything with UI runs `none`, `quick` or `full`; an individual UI run builds the app, runs its unit tests and that existing lane only; `copies` also checks both server platforms; `package` runs only the macOS package job |
+| `ci.yml` | Run workflow (any branch) | `build`: one macOS job builds the app, server and test bundles, without running tests; everything with UI runs `none`, `quick` or `full`; an individual UI run builds the app, runs its unit tests and that existing lane only; `copies` also checks both server platforms; `package` runs only the macOS package job |
 | `nightly.yml` | every night | everything on `main`, plus long runs (`large`: 3,000 photos). Failures: the issue "nightly is failing". |
 | `testflight.yml` | on demand, by the owner, who approves each run | only for a commit that passed the extended suite (`release-guard.py`); archive, sign in Apple's cloud, upload, wait until the build is ready; the symbols stay as the run's `dsyms-<build>` artifact |
 | `docker.yml` | `main` when the server changes, and every version tag | the server's Docker image: `main` from main; `X.Y.Z`, `X.Y` and (newest release only) `latest` from a `vX.Y.Z` tag; pre-releases publish only their full version |
 
 Pushing a branch runs nothing: open a draft pull request for the build and unit tests, mark it ready
 for the quick checks, or use Run workflow.
+Agents: run `gh workflow run ci.yml --ref <branch> -f ui=build` before full lanes when the app
+can't be built locally. This checks compilation without spending runners on unit or UI execution;
+it does not replace those tests.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
@@ -185,14 +190,33 @@ a test machine with a built release server, not against an installed service.
 Every UI and unit job also uploads `timing-<run>-<workflow id>` for **7 days**, even when it
 passes: `<segment>-timing.tsv`, logs and each `*.xcresult/database.sqlite3` (no `Data/`).
 `stamp` in `env.sh` writes `⏱ <UTC time> <segment> <phase>` to the job log and tab-separated
-`<segment> <phase> <epoch seconds>` to the TSV. Setup, bootstatus, initial Duo pose and its
-15-second wait, each media generation/import, server readiness/pairing, test execution,
+`<segment> <phase> <epoch seconds>` to the TSV. Setup, bootstatus, Duo warm-up, each initial pose
+attempt and readiness check, each media generation/import, server readiness/pairing, test execution,
 reboot retry, telemetry and cleanup have separate stamps. Duo pose logs include the UTC
 request time and each tool call's start/end; these overlap test time, not simulator setup.
 Pose requests carry a UUID. The host atomically claims each request and returns that UUID's explicit
 success or failure; disappearance of a request file is not success. Late completions cannot acknowledge
-or remove a newer request. `duoctl` waits through a temporarily inactive display within its existing
-screen-switch deadline; a failed hinge or exhausted rotation retry is reported, not acknowledged.
+or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 180 seconds
+and waits for the previous claim to clear before submitting another. Abandoned requests are cancelled
+and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
+120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
+display/angle reads retry once. Hinge changes skip an already-correct angle/screen, otherwise sweep
+and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
+An unreadable angle is inferred only from an active panel; without either reading, no hinge change
+is sent rather than guessing a starting angle that could jump the hinge.
+Every retry rechecks the angle and panel, so a late successful handoff is not swept again.
+`--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
+Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
+An explicit simulator UUID is checked against its local `device.plist` (UUID, Duo type and booted
+state), avoiding a slow full `simctl list` on every call; names, missing or stale metadata still use
+the live list, with one bounded read retry. Two failed warm-ups get one pre-test reboot and another
+state check; warm-up and initial opening share that one reboot budget.
+Initial opening gets
+two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
+display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.
+Duo recovery events (`duo.hinge-retry`, `call-timeout`, `rotate-retry`, `open-retry`, `reboot`,
+`cancelled`, `request-timeout`, all with the `duo.` prefix) are in each lane's timing TSV and counted
+in the summary's **Duo recoveries** table, including zeros. Retries remain visible even when the lane passes.
 The output filter is line-buffered, so test lines and first/last-test stamps arrive live.
 
 The summary's **Timing** table gives seconds per segment: simulator setup, media, server,

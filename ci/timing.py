@@ -31,6 +31,21 @@ def intervals(events):
     return found
 
 
+def duo_recovery_summary(results):
+    kinds = ("hinge-retry", "call-timeout", "rotate-retry", "open-retry", "reboot", "cancelled", "request-timeout")
+    rows = []
+    for path in sorted(Path(results).glob("*-timing.tsv")):
+        events = read_events(path)
+        if not any(phase.startswith(("duo.", "simulator.duo-warm.")) for phase, _ in events):
+            continue
+        counts = [str(sum(phase == f"duo.{kind}" for phase, _ in events)) for kind in kinds]
+        rows.append("| " + " | ".join([path.name.removesuffix("-timing.tsv"), *counts]) + " |")
+    if not rows:
+        return []
+    return ["", "#### Duo recoveries", "", "| Segment | " + " | ".join(kinds) + " |",
+            "|---|" + "---:|" * len(kinds), *rows]
+
+
 def timing_summary(results):
     paths = sorted(Path(results).glob("*-timing.tsv"))
     if not paths:

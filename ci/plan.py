@@ -7,6 +7,7 @@ Writes key=value lines to $GITHUB_OUTPUT and a short note to the job summary.
   telemetry  the telemetry Worker changed
   site       the website changed: its checks
   app        anything the app or its tests use changed: macOS build and unit tests
+  unit       run app unit tests after the build (false for the cheap build-only mode)
   package    the server's package tests on macOS too (after merge)
   ui         the UI runs, as a JSON list ([] for none)
 
@@ -53,17 +54,21 @@ def plan(env, files):
     mode = env["MODE"]
     if mode == "manual":
         choice = env.get("UI_INPUT") or "quick"
+        if choice == "build":
+            return {"server": False, "telemetry": False, "site": False, "app": True, "unit": False,
+                    "package": False, "ui": [],
+                    "why": f"Run workflow on {env.get('REF_NAME', '?')} (app and test bundles build only)"}
         if choice == "package":
             return {"server": False, "telemetry": False, "site": False, "app": False, "package": True,
-                    "ui": [], "why": f"Run workflow on {env.get('REF_NAME', '?')} (macOS package only)"}
+                    "unit": False, "ui": [], "why": f"Run workflow on {env.get('REF_NAME', '?')} (macOS package only)"}
         if choice == "copies":
             return {"server": True, "telemetry": False, "site": False, "app": True, "package": True,
-                    "ui": ["copies"], "why": f"Run workflow on {env.get('REF_NAME', '?')} (copy recovery and server contracts)"}
+                    "unit": True, "ui": ["copies"], "why": f"Run workflow on {env.get('REF_NAME', '?')} (copy recovery and server contracts)"}
         if choice in FULL:
             return {"server": False, "telemetry": False, "site": False, "app": True, "package": False,
-                    "ui": [choice], "why": f"Run workflow on {env.get('REF_NAME', '?')} ({choice} only)"}
+                    "unit": True, "ui": [choice], "why": f"Run workflow on {env.get('REF_NAME', '?')} ({choice} only)"}
         ui = {"none": [], "quick": QUICK, "full": FULL}[choice]
-        return {"server": True, "telemetry": True, "site": True, "app": True, "package": True, "ui": ui,
+        return {"server": True, "telemetry": True, "site": True, "app": True, "unit": True, "package": True, "ui": ui,
                 "why": f"Run workflow on {env.get('REF_NAME', '?')} (UI: {choice})"}
     package = ("Package.swift", "Package.resolved")
     server = touches(files, ("Sources/", "Tests/"), package + WORKFLOWS)
@@ -79,9 +84,9 @@ def plan(env, files):
                 "Apps/Homespun/ReleaseFeatures.xcconfig", "Apps/Homespun/scripts/generate-project.sh", "ci/watch.sh")):
             ui.append("watch")
         why = f"{'draft ' if draft else ''}pull request: {len(files)} files changed"
-        return {"server": server, "telemetry": telemetry, "site": site, "app": app, "package": False, "ui": ui,
+        return {"server": server, "telemetry": telemetry, "site": site, "app": app, "unit": app, "package": False, "ui": ui,
                 "why": why}
-    return {"server": server, "telemetry": telemetry, "site": site, "app": app, "package": server,
+    return {"server": server, "telemetry": telemetry, "site": site, "app": app, "unit": app, "package": server,
             "ui": FULL if app else [], "why": f"merged to main: {len(files)} files changed"}
 
 
@@ -95,7 +100,8 @@ def main():
     with open(env.get("GITHUB_OUTPUT", "/dev/stdout"), "a") as out:
         out.write("\n".join(lines) + "\n")
     summary = (f"### Plan\n{result['why']}. Server: {result['server']}, telemetry: {result['telemetry']}, "
-               f"website: {result['site']}, app: {result['app']}, macOS package tests: {result['package']}, "
+               f"website: {result['site']}, app build: {result['app']}, app unit tests: {result['unit']}, "
+               f"macOS package tests: {result['package']}, "
                f"UI: {', '.join(result['ui']) or 'none'}.\n")
     print(summary)
     if env.get("GITHUB_STEP_SUMMARY"):

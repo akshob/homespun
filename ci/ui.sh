@@ -44,15 +44,10 @@ cleanup() {
 }
 trap cleanup EXIT
 [[ -z ${SERVERLESS:-} ]] && timed simulator.privacy xcrun simctl privacy $SIM grant photos photos.homespun.app.dev
-# iPhone Duo starts closed (the cover); "open" unfolds it first.
-if [[ -n $POSE ]]; then
-    stamp simulator.pose.start
-    if ! $DUOCTL -d $SIM $POSE; then
-        stamp simulator.pose.end
-        exit 1
-    fi
-    stamp simulator.pose.end
-    timed simulator.pose-wait sleep 15
+if [[ $TYPE == iPhone-Duo && ( -n $POSE || -n ${DUO_POSES:-} ) ]]; then
+    export NAME DUOCTL_EVENTS=$RESULTS/$NAME-timing.tsv
+    source ${0:A:h}/duo-poses.sh
+    prepare_duo_simulator || exit 1
 fi
 timed media.seed.add xcrun simctl addmedia $SIM $SEED/IMG_2001.HEIC $SEED/IMG_2001.MOV $SEED/IMG_2002.JPG $SEED/IMG_2003.MOV
 if [[ -n ${EXTRA:-} ]]; then
@@ -192,6 +187,7 @@ if [[ -n ${DUO_POSES:-} ]]; then
         if [[ -f $POSEFILE ]]; then
           process_duo_pose_request >> $RESULTS/$NAME-poses.log 2>&1
         fi
+        discard_duo_cancellations
         sleep 0.5
       done ) & WATCH=$!
     export TEST_RUNNER_DUO_POSE_FILE=$POSEFILE
@@ -216,6 +212,7 @@ run_tests; STATUS=$?
 if (( STATUS != 0 )) && ! grep -q "^Test Case" $LOG \
     && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
     echo "the test runner didn't start; rebooting the simulator and trying once more"
+    [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
     stamp simulator.reboot.start
     xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
     stamp simulator.reboot.end

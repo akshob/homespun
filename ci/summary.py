@@ -6,7 +6,7 @@ each failing test with its message, and performance lines. CI tooling only.
     summary.py <results folder> [title]
 """
 import glob, json, os, subprocess, sys
-from timing import timing_summary
+from timing import duo_recovery_summary, timing_summary
 
 results, title = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "Tests")
 lines = [f"### {title}", "", "| Run | Passed | Failed | Skipped |", "|---|---|---|---|"]
@@ -68,6 +68,7 @@ if quarantined:
 if perf:
     lines += ["", "#### Performance", "```", *perf, "```"]
 lines += timing_summary(results)
+lines += duo_recovery_summary(results)
 report = "\n".join(lines) + "\n"
 print(report)
 path = os.environ.get("GITHUB_STEP_SUMMARY")
