@@ -274,7 +274,7 @@ final class CompactJob {
     private func recomputeStatus(force: Bool = false) {
         guard !retired, suppliedCompactor == nil else { return }
         let now = Date()
-        // Coalesce rendering, not durable work. Admissions and new problems still publish immediately.
+        // Only descriptive progress may wait; durable projections and new problems publish immediately.
         if !force, status.isVisible, statusProblem == status.problem,
            now.timeIntervalSince(statusUpdatedAt) < 1 {
             if statusUpdate == nil {
@@ -444,11 +444,11 @@ final class CompactJob {
         refreshPending()
     }
 
-    private func refreshPending() {
+    private func refreshPending(publishFacts: Bool = false) {
         let pending = !pendingIDs.isEmpty || !admissionSeeds.isEmpty
         if hasPendingWork != pending { hasPendingWork = pending }
         updateBackupFrames()
-        recomputeStatus()
+        recomputeStatus(force: publishFacts)
     }
 
     private func applyProjection(_ operations: [BackupStore.Operation]) async throws {
@@ -566,7 +566,7 @@ final class CompactJob {
         pausedCount = pausedIDs.count
         progress.total = runOperations.count
         runProgress = progress
-        refreshPending()
+        refreshPending(publishFacts: true)
         if terminal { onRunFinished?() }
         scheduleHistory()
     }
