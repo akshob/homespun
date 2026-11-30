@@ -7,7 +7,7 @@ pull request; the extended suite runs after the merge; everything runs every nig
 |---|---|---|
 | `pr.yml` | pull request to `main` | quick checks of what it changes (about 20–25 minutes): the server on Linux, the telemetry Worker, the website, the app's build and unit tests (PhotoKit ones included), and two short UI runs side by side: `quick` (iPhone: pair, back up, compare, Keep Original, free up, the viewer, Select All, rename) and `quick-duo` (iPhone Duo open in every pose). Watch, widget, shared-status or project changes also run `watch`. A draft gets the build and unit tests only. `PR / Result` sums it up; `main` requires it. |
 | `ci.yml` | after a merge to `main` | the extended suite: what changed, with every UI run, one per machine: iPhone (`iphone`, `library`, `later`, `copies`, `onboarding`, `telemetry`, `resume`, `oldserver`, `oldapp`, `oldapp-copies`, `oldapp-upgrade`), iPhone Duo (`duo-cover`, `duo-grid`, `duo-open`), Try the Demo on both (`demo`, no server), Apple Watch (`watch`), and the server's package tests on macOS; the website goes live when it changed (environment `website`). One run at a time; only the newest waiting merge runs next. A failure opens or updates the issue "main is failing"; a pass closes it. |
-| `ci.yml` | Run workflow (any branch) | everything with UI runs `none`, `quick` or `full`; an individual UI run builds the app, runs its unit tests and that existing lane only; `copies` also checks both server platforms; `package` runs only the macOS package job |
+| `ci.yml` | Run workflow (any branch) | everything with UI runs `none`, `quick` or `full`; `build` runs only the app build and unit tests; an individual UI run builds the app, runs its unit tests and that existing lane only; `copies` also checks both server platforms; `package` runs only the macOS package job |
 | `nightly.yml` | every night | everything on `main`, plus long runs (`large`: 3,000 photos). Failures: the issue "nightly is failing". |
 | `testflight.yml` | on demand, by the owner, who approves each run | only for a commit that passed the extended suite (`release-guard.py`); archive, sign in Apple's cloud, upload, wait until the build is ready; the symbols stay as the run's `dsyms-<build>` artifact |
 | `docker.yml` | `main` when the server changes, and every version tag | the server's Docker image: `main` from main; `X.Y.Z`, `X.Y` and (newest release only) `latest` from a `vX.Y.Z` tag; pre-releases publish only their full version |
@@ -53,9 +53,16 @@ carrying the durable phase. The reproduction still requires constant totals, mon
 counts, complete verification, no attention/retry notice and no status gap over 1.5 seconds.
 
 `ci/local/backup-perf.sh <read-only 35000-photo folder>` builds Profile/HomespunPerf into
-owned derived data, creates and deletes its own large-library simulator, checks five launch
+owned derived data, creates and deletes its own measured large-library simulator, checks five launch
 samples against the 1200 ms median budget, and runs PerformanceUITests once against an
 isolated loopback server. It never uses or erases an existing performance simulator.
+Repeated measurements clone a synthetic-only `HS Agent Perf Source` owned by this harness;
+its UDID is recorded in `~/homespun-agent-run/fix-perf-template.txt` and its name is checked
+before cloning. After the final measurement, shut down and delete that exact source UDID
+and remove the marker. Keep result bundles and launch/budget logs for comparisons.
+`HOMESPUN_AGENT_PERF_DD` selects owned derived data; `HOMESPUN_PERF_TEST` selects one existing
+test without changing its assertions, and `HOMESPUN_PERF_TRACE=1` captures a bounded Time
+Profiler trace of the measured simulator's exact app PID.
 The manual `ci.yml` input `ui=build` runs app build and unit checks without UI lanes.
 
 Keeping UI runs reliable on shared cloud machines:
