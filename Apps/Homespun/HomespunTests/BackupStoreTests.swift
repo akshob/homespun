@@ -1475,6 +1475,20 @@ private func abandonedPhotoHandoff(_ files: BackupFiles, operationID: UUID,
     #expect(try await fixture.store.deviceRunnable(.finalization, binding: fixture.binding, namespace: "photos").map(\.id) == [fixture.operationID])
 }
 
+@Test func disappearingWorkspaceFileProducesAnUnknownCapacityWaitNotAnItemFailure() async throws {
+    let fixture = try await BackupStoreFixture.make()
+    defer { try? FileManager.default.removeItem(at: fixture.directory) }
+    #expect(throws: BackupFiles.Failure.self) {
+        try fixture.store.files.spaceObservation(readFile: { _ in throw BackupFiles.Failure.invalidFile })
+    }
+    #expect(throws: BackupSpaceFailure.capacityUnavailable) {
+        try fixture.store.files.spaceObservation(readFile: { url in
+            try FileManager.default.removeItem(at: url)
+            return try PhotoResourceHandoff.file(url)
+        })
+    }
+}
+
 @Test func workspaceBudgetFailsClosedForUnknownCapacityAndOverflow() async throws {
     let fixture = try await BackupStoreFixture.make()
     defer { try? FileManager.default.removeItem(at: fixture.directory) }
