@@ -478,7 +478,6 @@ final class CompactJob {
             else { compactInProgress.remove(operation.itemID) }
             let previous = positions[operation.id].map { items[$0].state }
             let joinsRun = !runOperations.contains(operation.id)
-                && operation.origin == activeOrigin && operation.bindingID == coordinator.context?.binding.id
                 && (!state.isFinished || queueLoaded && previous == nil || admissionSeeds[operation.id] != nil)
             if joinsRun { runOperations.insert(operation.id) }
             let index: Int
