@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -92,7 +93,7 @@ def run(args, check=True, capture=True, timeout=30, retries=0):
 
 
 def booted_duos():
-    data = json.loads(run(["xcrun", "simctl", "list", "devices", "booted", "-j"]).stdout)
+    data = json.loads(run(["xcrun", "simctl", "list", "devices", "booted", "-j"], retries=1).stdout)
     return [
         device
         for devices in data["devices"].values()
@@ -102,6 +103,19 @@ def booted_duos():
 
 
 def resolve_udid(requested):
+    # A caller's explicit UUID can be checked locally without bootstrapping simctl's full list.
+    if requested and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", requested):
+        devices = Path(os.environ.get("SIMULATOR_DEVICE_SET_PATH",
+                                      Path.home() / "Library/Developer/CoreSimulator/Devices"))
+        try:
+            with (devices / requested / "device.plist").open("rb") as file:
+                device = plistlib.load(file)
+            if isinstance(device, dict) and isinstance(device.get("deviceType"), str) \
+                    and device.get("UDID") == requested and device.get("state") == 3 \
+                    and DUO_DEVICE_TYPE.search(device.get("deviceType", "")) and not device.get("isDeleted"):
+                return requested
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            pass
     duos = booted_duos()
     if requested:
         for device in duos:

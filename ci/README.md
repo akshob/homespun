@@ -207,6 +207,10 @@ is sent rather than guessing a starting angle that could jump the hinge.
 Every retry rechecks the angle and panel, so a late successful handoff is not swept again.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
 Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
+An explicit simulator UUID is checked against its local `device.plist` (UUID, Duo type and booted
+state), avoiding a slow full `simctl list` on every call; names, missing or stale metadata still use
+the live list, with one bounded read retry. Two failed warm-ups get one pre-test reboot and another
+state check; warm-up and initial opening share that one reboot budget.
 Initial opening gets
 two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
 display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.

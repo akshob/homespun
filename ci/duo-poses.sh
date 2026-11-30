@@ -64,12 +64,18 @@ reboot_duo_simulator() {
 }
 
 prepare_duo_simulator() {
-    timed simulator.duo-warm "$DUOCTL" -d "$SIM" state \
-      || timed simulator.duo-warm "$DUOCTL" -d "$SIM" state || return 1
+    local rebooted=0
+    if ! timed simulator.duo-warm "$DUOCTL" -d "$SIM" state \
+       && ! timed simulator.duo-warm "$DUOCTL" -d "$SIM" state; then
+        reboot_duo_simulator || return 1
+        rebooted=1
+        timed simulator.duo-warm "$DUOCTL" -d "$SIM" state || return 1
+    fi
     [[ -n ${POSE:-} ]] || return 0
     initial_duo_pose && return 0
     stamp duo.open-retry
     initial_duo_pose && return 0
+    (( rebooted == 0 )) || return 1
     # Only called during setup: rebooting during an in-test pose kills the app.
     reboot_duo_simulator && initial_duo_pose
 }

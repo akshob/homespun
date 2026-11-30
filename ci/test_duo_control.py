@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import plistlib
 from pathlib import Path
 import shlex
 import shutil
@@ -19,6 +20,46 @@ loader = importlib.machinery.SourceFileLoader("duoctl_for_tests", str(ROOT / "to
 spec = importlib.util.spec_from_loader(loader.name, loader)
 duoctl = importlib.util.module_from_spec(spec)
 loader.exec_module(duoctl)
+
+class DeviceLookupTests(unittest.TestCase):
+    token = "11111111-1111-4111-8111-111111111111"
+
+    def setUp(self):
+        results = ROOT.parent / "ci-results"
+        results.mkdir(exist_ok=True)
+        self.folder = tempfile.TemporaryDirectory(prefix="duo-device-", dir=results)
+        self.addCleanup(self.folder.cleanup)
+        self.device = Path(self.folder.name) / self.token / "device.plist"
+        self.device.parent.mkdir()
+
+    def write_device(self, kind="iPhone-Duo", state=3):
+        with self.device.open("wb") as file:
+            plistlib.dump({"UDID": self.token, "deviceType": "com.apple.CoreSimulator.SimDeviceType." + kind,
+                          "state": state}, file)
+
+    def test_explicit_booted_duo_uuid_does_not_run_a_slow_device_list(self):
+        self.write_device()
+        with patch.dict(os.environ, {"SIMULATOR_DEVICE_SET_PATH": self.folder.name}), \
+             patch.object(duoctl, "booted_duos", side_effect=AssertionError("unnecessary enumeration")):
+            self.assertEqual(duoctl.resolve_udid(self.token), self.token)
+
+    def test_cached_non_duo_identity_does_not_bypass_device_validation(self):
+        self.write_device(kind="iPhone-18-Pro")
+        with patch.dict(os.environ, {"SIMULATOR_DEVICE_SET_PATH": self.folder.name}), \
+             patch.object(duoctl, "booted_duos", return_value=[]):
+            with self.assertRaisesRegex(duoctl.DuoError, "no booted iPhone Duo"):
+                duoctl.resolve_udid(self.token)
+
+    def test_stale_cached_boot_state_falls_back_to_the_live_list(self):
+        self.write_device(state=1)
+        with patch.dict(os.environ, {"SIMULATOR_DEVICE_SET_PATH": self.folder.name}), \
+             patch.object(duoctl, "booted_duos", return_value=[{"udid": self.token, "name": "synthetic"}]) as live:
+            self.assertEqual(duoctl.resolve_udid(self.token), self.token)
+        live.assert_called_once()
+
+    def test_names_still_use_the_live_device_list(self):
+        with patch.object(duoctl, "booted_duos", return_value=[{"udid": self.token, "name": "synthetic"}]):
+            self.assertEqual(duoctl.resolve_udid("synthetic"), self.token)
 
 
 class DisplayTransitionTests(unittest.TestCase):
@@ -252,6 +293,27 @@ prepare_duo_simulator
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), ["open", "open", "reboot", "open"])
+
+    def test_two_failed_warmups_reboot_before_tests_and_try_state_again(self):
+        result = self.shell("""
+SIM=synthetic; POSE=""; DUOCTL=fake_duo; attempts=0
+fake_duo() { echo warm >> "$TRACE"; (( ++attempts == 3 )); }
+reboot_duo_simulator() { echo reboot >> "$TRACE"; }
+prepare_duo_simulator
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["warm", "warm", "reboot", "warm"])
+
+    def test_warmup_and_opening_share_one_pretest_reboot_budget(self):
+        result = self.shell("""
+SIM=synthetic; POSE=open; DUOCTL=fake_duo; attempts=0
+fake_duo() { echo warm >> "$TRACE"; (( ++attempts == 3 )); }
+reboot_duo_simulator() { echo reboot >> "$TRACE"; }
+initial_duo_pose() { echo open >> "$TRACE"; return 1; }
+prepare_duo_simulator
+""")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["warm", "warm", "reboot", "warm", "open", "open"])
 
     def test_summary_shows_zero_and_nonzero_recovery_counts(self):
         timing = Path(self.folder.name) / "duo-grid-timing.tsv"
