@@ -15,6 +15,33 @@ pull request; the extended suite runs after the merge; everything runs every nig
 Pushing a branch runs nothing: open a draft pull request for the build and unit tests, mark it ready
 for the quick checks, or use Run workflow.
 
+### Opt-in backup smoothness reproduction
+
+`ci/local/backup-smoothness.sh <synthetic JPG folder> [8890..8899]` runs
+`BackupSmoothnessUITests` once, without automatic retries, against the already-built scratch
+checkout and derived data under `~/homespun-agent-run`. It caches 70 full-size synthetic photo
+fixtures derived from the read-only source folder and 30 generated 1080p, 10-second videos
+(`VIDEO_SECONDS=10..20`, default 10, so full completion fits the 15-minute test cap).
+Small grid-test photos are enlarged only as test fixtures so they actually exercise compact-copy
+import, rather than being intentionally held unchanged (`PHOTO_MODE=source` preserves them).
+It requires an explicitly authorised local Mac,
+Xcode 27.2, XcodeGen, FFmpeg and the iPhone 17 Pro simulator runtime. Never use personal media.
+The harness records the UI timeline, result bundle and app/server logs under `results/`,
+then deletes its fresh simulator and test-server data and stops its recorded server PID.
+This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
+Its status checks span the entire manual selection, including remote encoding and import.
+Like CI, it uses the built `.xctestrun` directly instead of resolving SwiftPM again.
+The test rejects non-loopback addresses and ports outside 8890–8899 before launching, and
+uses the existing Debug discovery allowlist with no entries so setup cannot probe other servers.
+`TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
+`CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
+backup behaviour is changed. It attaches only after pairing and selection, never during app
+startup. The normal run needs no debugger.
+The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial encoder backlog.
+The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
+`UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
+accessory are checked separately: one remaining stable must not mask flicker in the other.
+
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
   is named as flaky in the summary, and a test that fails twice still fails the run.
