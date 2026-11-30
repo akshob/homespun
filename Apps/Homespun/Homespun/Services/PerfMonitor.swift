@@ -201,7 +201,8 @@ final class PerfMonitor {
             if snapshot {
                 xctestFrames += 1
                 xctestTime += interval
-            } else {
+            }
+            if !snapshot || frameSpans.isEmpty {
                 frames += 1
                 scrollTime += interval
                 longestFrame = max(longestFrame, interval)
