@@ -136,7 +136,7 @@ struct LibraryState: Equatable, Sendable {
     /// Snapshots share storage; changing a badge copies one small page, not the whole library.
     struct Cells: RandomAccessCollection, MutableCollection, Equatable, Sendable {
         private var pages: [[Cell]]
-        let count: Int
+        private(set) var count: Int
         var startIndex: Int { 0 }
         var endIndex: Int { count }
 
@@ -145,6 +145,22 @@ struct LibraryState: Equatable, Sendable {
             pages = stride(from: 0, to: cells.count, by: 256).map {
                 Array(cells[$0..<Swift.min($0 + 256, cells.count)])
             }
+        }
+
+        init(reservingCapacity capacity: Int) {
+            count = 0
+            pages = []
+            pages.reserveCapacity((capacity + 255) / 256)
+        }
+
+        mutating func append(_ cell: Cell) {
+            if count.isMultiple(of: 256) {
+                var page: [Cell] = []
+                page.reserveCapacity(256)
+                pages.append(page)
+            }
+            pages[pages.count - 1].append(cell)
+            count += 1
         }
 
         func index(after index: Int) -> Int { index + 1 }
@@ -211,8 +227,7 @@ struct LibraryState: Equatable, Sendable {
             records[entry.compactIdentifier] = entry
             hidden.insert(original)
         }
-        var cells: [Cell] = []
-        cells.reserveCapacity(library.count)
+        var cells = Cells(reservingCapacity: library.count)
         for id in library where !hidden.contains(id) {
             // Keep the original in place while this process verifies its newly created copy.
             if pendingImports.contains(id), originalOf[id] == nil { continue }
@@ -241,7 +256,7 @@ struct LibraryState: Equatable, Sendable {
                                   checkingLegacy: checkingLegacy && recovering.contains(id) && legacy == nil))
             }
         }
-        self.cells = Cells(cells)
+        self.cells = cells
         self.backedUp = backedUp
         self.compactInProgress = compactInProgress
         reindex()
@@ -1053,7 +1068,7 @@ struct GridData: Sendable {
         var open: Int
     }
 
-    var cells: [LibraryState.Cell] = []
+    var cells = LibraryState.Cells()
     var sections: [Section] = []
     var ids: [String] = []
     /// Where each cell is in `cells` (drag-to-select).
@@ -1065,8 +1080,8 @@ struct GridData: Sendable {
     init() {}
 
     init(state: LibraryState, filter: LibraryState.Filter, media: Set<String>?, months: [String: Int]) {
-        var cells = filter == .all ? Array(state.cells) : state.cells.filter { $0.matches(filter) }
-        if let media { cells = cells.filter { media.contains($0.id) } }
+        var cells = filter == .all ? state.cells : LibraryState.Cells(state.cells.filter { $0.matches(filter) })
+        if let media { cells = LibraryState.Cells(cells.filter { media.contains($0.id) }) }
         var sections: [Section] = []
         var positions: [String: Int] = [:]
         positions.reserveCapacity(cells.count)
