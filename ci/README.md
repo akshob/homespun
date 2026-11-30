@@ -19,8 +19,11 @@ for the quick checks, or use Run workflow.
 
 `ci/local/backup-smoothness.sh <synthetic JPG folder> [8890..8899]` runs
 `BackupSmoothnessUITests` once, without automatic retries, against the already-built scratch
-checkout and derived data under `~/homespun-agent-run`. It seeds 70 synthetic photos and caches
-30 generated 1080p, 15-second videos. It requires an explicitly authorised local Mac,
+checkout and derived data under `~/homespun-agent-run`. It caches 70 full-size synthetic photo
+fixtures derived from the read-only source folder and 30 generated 1080p, 15-second videos.
+Small grid-test photos are enlarged only as test fixtures so they actually exercise compact-copy
+import, rather than being intentionally held unchanged (`PHOTO_MODE=source` preserves them).
+It requires an explicitly authorised local Mac,
 Xcode 27.2, XcodeGen, FFmpeg and the iPhone 17 Pro simulator runtime. Never use personal media.
 The harness records the UI timeline, result bundle and app/server logs under `results/`,
 then deletes its fresh simulator and test-server data and stops its recorded server PID.

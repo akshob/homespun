@@ -236,11 +236,12 @@ final class BackupSmoothnessUITests: XCTestCase {
             return tail.lastIndex(of: "'").map { String(tail[..<$0]) }
         }
 
-        private static func value(_ line: String) -> String? {
-            guard let start = line.range(of: "value: ") else { return nil }
-            return String(line[start.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
-        }
         return String(tail[..<end.lowerBound])
+    }
+
+    private static func value(_ line: String) -> String? {
+        guard let start = line.range(of: "value: ") else { return nil }
+        return String(line[start.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "'"))
     }
 
     private static func frame(_ line: String) -> CGRect? {

@@ -58,6 +58,24 @@ git -C "$ROOT" rev-parse HEAD > "$RESULT/commit.txt"
 PHOTOS=("$PHOTO_DIR"/*.JPG(N))
 (( ${#PHOTOS} >= 70 )) || { print -u2 "Need at least 70 synthetic JPGs."; exit 2; }
 PHOTOS=("${PHOTOS[@]:0:70}")
+if [[ ${PHOTO_MODE:-fullsize} == fullsize ]]; then
+    SOURCE_PHOTOS=("${PHOTOS[@]}")
+    PHOTOS=()
+    for source in "${SOURCE_PHOTOS[@]}"; do
+        photo=$MEDIA/smooth-photo-3072-v1-${source:t}
+        if [[ ! -s $photo ]]; then
+            # Small grid-test fixtures would be intentionally held unchanged, not imported.
+            # Enlarge only these synthetic FIXTURES; product media must never be upscaled.
+            ffmpeg -hide_banner -loglevel error -nostdin -y -i "$source" \
+                -vf 'scale=3072:2304:flags=neighbor' -frames:v 1 -q:v 2 -threads 2 \
+                "$MEDIA/partial.jpg" >> "$RESULT/media.log" 2>&1 &
+            GENERATOR=$!
+            wait "$GENERATOR"; GENERATOR=""
+            mv "$MEDIA/partial.jpg" "$photo"
+        fi
+        PHOTOS+=("$photo")
+    done
+fi
 VIDEOS=()
 for n in {1..30}; do
     video=$MEDIA/smooth-1080p15-v1-$(printf '%02d' $n).mp4
