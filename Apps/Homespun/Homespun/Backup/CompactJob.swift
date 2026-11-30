@@ -86,6 +86,8 @@ final class CompactJob {
     /// The grid observes this coarse projection, not every progress tick of the run.
     private(set) var backupHint: String?
     @ObservationIgnored private var statusDeadline: Task<Void, Never>?
+    @ObservationIgnored private var statusUpdate: Task<Void, Never>?
+    @ObservationIgnored private var statusUpdatedAt = Date.distantPast
     @ObservationIgnored private var transient: BackupStatusFacts.Transient?
     @ObservationIgnored private var statusProblem: BackupStatus.Problem?
     @ObservationIgnored private var activeLeases = 0
@@ -189,6 +191,7 @@ final class CompactJob {
                 self.status = BackupStatus()
             }
             self.refreshPending()
+            self.recomputeStatus(force: true)
         }
         coordinator.progress = { [weak self] id, message in self?.stageProgress(id, message: message) }
         coordinator.localWork = { [weak self] count in
@@ -267,9 +270,25 @@ final class CompactJob {
         recomputeStatus()
     }
 
-    private func recomputeStatus() {
+    private func recomputeStatus(force: Bool = false) {
         guard !retired, suppliedCompactor == nil else { return }
         let now = Date()
+        // Coalesce rendering, not durable work. Admissions and new problems still publish immediately.
+        if !force, status.isVisible, statusProblem == status.problem,
+           now.timeIntervalSince(statusUpdatedAt) < 0.2 {
+            if statusUpdate == nil {
+                statusUpdate = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled, let self else { return }
+                    self.statusUpdate = nil
+                    self.recomputeStatus(force: true)
+                }
+            }
+            return
+        }
+        statusUpdate?.cancel()
+        statusUpdate = nil
+        statusUpdatedAt = now
         let bindingID = coordinator.context?.binding.id
         let ids = Set(runOperations.filter { id in
             projected[id]?.bindingID == bindingID && projected[id]?.origin == activeOrigin
@@ -701,6 +720,8 @@ final class CompactJob {
     func suspendAndWait() async {
         suspended = true
         statusDeadline?.cancel()
+        statusUpdate?.cancel()
+        statusUpdate = nil
         updateBackupFrames()
         contextWork?.cancel()
         coordinator.suspend()
@@ -753,6 +774,8 @@ final class CompactJob {
         status = BackupStatus()
         backupHint = nil
         statusDeadline?.cancel()
+        statusUpdate?.cancel()
+        statusUpdate = nil
         let previous = compactInProgress
         compactInProgress = []
         pendingIDs = []
