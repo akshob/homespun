@@ -258,7 +258,7 @@ struct GridChangeTests {
         let published = LibraryState(library: ["original", "new-copy", "unowned-copy"], ledger: ["original": entry],
             album: ["new-copy", "unowned-copy"], job: [:], pendingImports: ["new-copy"])
         #expect(published.cells.map(\.id) == ["new-copy", "unowned-copy"])
-        #expect(GridChange.replacements(from: gridData(pending.cells), to: gridData(published.cells)) == [0])
+        #expect(GridChange.replacements(from: gridData(Array(pending.cells)), to: gridData(Array(published.cells))) == [0])
     }
 
     @Test func replacementsRequireSamePhotoAndShape() {
