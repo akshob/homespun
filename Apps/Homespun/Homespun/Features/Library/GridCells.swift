@@ -114,13 +114,14 @@ final class GridCell: UICollectionViewCell {
 
     /// The badge, selection and VoiceOver's words, from the item's current state.
     func update(state: LibraryState.Cell, selecting: Bool, selected: Bool, serverName: String) {
+        let working = self.state?.badge == .working || state.badge == .working
         let badgeChanged = self.state?.badge != state.badge && self.state?.id == state.id
         self.state = state
         self.serverName = serverName
         configuredTraits = traitCollection
         let size: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 28 : 20
         let image = state.badge == .working ? GridStyle.halo(size: size) : GridStyle.badge(state.badge, size: size)
-        if badgeChanged, badgeView.image != nil || image != nil {
+        if badgeChanged, !working, badgeView.image != nil || image != nil {
             UIView.transition(with: badgeView, duration: 0.2, options: .transitionCrossDissolve) { self.badgeView.image = image }
         } else if badgeView.image !== image {
             badgeView.image = image
