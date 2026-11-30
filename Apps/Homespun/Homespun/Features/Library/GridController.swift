@@ -306,7 +306,8 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         let place = turning ?? currentPlace()
         resizeAnchor = nil
         held = nil
-        if case .batch(let batch) = change {
+        // Empty grids retain a UIKit placeholder section; it is not part of GridData's diff.
+        if case .batch(let batch) = change, !old.sections.isEmpty, !new.sections.isEmpty {
             RenderProbe.count("grid.batches")
             thumbnails.retarget(order: new.ids, positions: new.positions)
             lastPreheat = nil
