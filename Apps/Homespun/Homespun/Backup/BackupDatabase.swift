@@ -53,6 +53,25 @@ final class BackupDatabase: Sendable {
         }
     }
 
+    struct IndexedRow {
+        let values: [Value]
+
+        func text(_ column: Int) throws -> String {
+            guard case .text(let value) = values[column] else { throw Failure.invalidValue }
+            return value
+        }
+
+        func integer(_ column: Int) throws -> Int64 {
+            guard case .integer(let value) = values[column] else { throw Failure.invalidValue }
+            return value
+        }
+
+        func blob(_ column: Int) throws -> Data {
+            guard case .blob(let value) = values[column] else { throw Failure.invalidValue }
+            return value
+        }
+    }
+
     struct Connection {
         fileprivate let handle: OpaquePointer
 
@@ -98,6 +117,49 @@ final class BackupDatabase: Sendable {
                     rows.append(Row(values: values))
                 }
             }
+        }
+
+        func mapRows<Result>(_ sql: String, _ values: [Value] = [],
+                             _ transform: (IndexedRow) throws -> Result) throws -> [Result] {
+            try statement(sql, values) { statement in
+                var rows: [Result] = []
+                let columns = sqlite3_column_count(statement)
+                while true {
+                    let result = sqlite3_step(statement)
+                    if result == SQLITE_DONE { return rows }
+                    guard result == SQLITE_ROW else { throw Failure.sqlite(result) }
+                    var values: [Value] = []
+                    values.reserveCapacity(Int(columns))
+                    for column in 0..<columns {
+                        switch sqlite3_column_type(statement, column) {
+                        case SQLITE_INTEGER: values.append(.integer(sqlite3_column_int64(statement, column)))
+                        case SQLITE_FLOAT: values.append(.real(sqlite3_column_double(statement, column)))
+                        case SQLITE_TEXT:
+                            guard let pointer = sqlite3_column_text(statement, column),
+                                  let text = String(bytes: UnsafeBufferPointer(start: pointer,
+                                    count: Int(sqlite3_column_bytes(statement, column))), encoding: .utf8) else {
+                                throw Failure.invalidValue
+                            }
+                            values.append(.text(text))
+                        case SQLITE_BLOB:
+                            let count = Int(sqlite3_column_bytes(statement, column))
+                            if count == 0 { values.append(.blob(Data())) }
+                            else {
+                                guard let pointer = sqlite3_column_blob(statement, column) else { throw Failure.invalidValue }
+                                values.append(.blob(Data(bytes: pointer, count: count)))
+                            }
+                        case SQLITE_NULL: values.append(.null)
+                        default: throw Failure.invalidValue
+                        }
+                    }
+                    rows.append(try transform(IndexedRow(values: values)))
+                }
+            }
+        }
+
+        func forEachRow(_ sql: String, _ values: [Value] = [],
+                        _ body: (IndexedRow) throws -> Void) throws {
+            _ = try mapRows(sql, values, body)
         }
 
         private func statement<Result>(_ sql: String, _ values: [Value],

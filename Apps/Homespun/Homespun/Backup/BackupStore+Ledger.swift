@@ -101,7 +101,8 @@ extension BackupStore {
         }
     }
 
-    func deviceRunnable(_ stage: Stage, binding: Binding, namespace: String, limit: Int = 200) throws -> [Operation] {
+    func deviceRunnable(_ stage: Stage, binding: Binding, namespace: String, limit: Int = 200,
+                        now: Date = Date()) throws -> [Operation] {
         guard (1...1_000).contains(limit) else { throw Failure.missingOperation }
         let predicate: String
         switch stage {
@@ -137,8 +138,30 @@ extension BackupStore {
                 AND (json_extract(CAST(o.body AS TEXT),'$.notBefore') IS NULL
                      OR json_extract(CAST(o.body AS TEXT),'$.notBefore') <= ?)
                 ORDER BY o.rowid LIMIT ?
-                """, [.text(namespace), .text(binding.id.uuidString), .real(Date().timeIntervalSinceReferenceDate),
+                """, [.text(namespace), .text(binding.id.uuidString), .real(now.timeIntervalSinceReferenceDate),
                        .integer(Int64(limit))]).map { try Self.decode(Operation.self, $0.blob("body")) }
+        }
+    }
+
+    func nextDeviceRetry(binding: Binding, namespace: String, now: Date) throws -> Date? {
+        try readState { connection in
+            let row = try connection.rows("""
+                SELECT min(json_extract(CAST(o.body AS TEXT),'$.notBefore')) AS retry_at
+                FROM operations o JOIN lineages l ON l.current_operation = o.id
+                JOIN bindings b ON b.id = o.binding
+                WHERE l.namespace = ? AND o.binding = ? AND b.retired = 0 AND o.desired = 'active'
+                AND json_extract(CAST(o.body AS TEXT),'$.lease') IS NULL
+                AND coalesce(json_extract(CAST(o.body AS TEXT),'$.attention'),0) = 0
+                AND json_extract(CAST(o.body AS TEXT),'$.notBefore') > ?
+                AND (o.backup IN ('selected','uploading','verifying')
+                     OR (json_extract(CAST(o.body AS TEXT),'$.compact') = 'ready'
+                         AND o.delivery != 'imported_verified'))
+                """, [.text(namespace), .text(binding.id.uuidString), .real(now.timeIntervalSinceReferenceDate)]).first
+            switch row?.values["retry_at"] {
+            case .real(let value): return Date(timeIntervalSinceReferenceDate: value)
+            case .integer(let value): return Date(timeIntervalSinceReferenceDate: Double(value))
+            default: return nil
+            }
         }
     }
 
@@ -232,28 +255,39 @@ extension BackupStore {
 
     func ledgerProjection(namespace: String) throws -> LedgerProjection {
         try readState { connection in
+            let decoder = JSONDecoder()
             var entries: [String: CompactLedger.Entry] = [:]
             var information: [UUID: BindingInformation] = [:]
-            for row in try connection.rows("""
+            let kept = try Set(connection.rows("SELECT item FROM decisions WHERE namespace = ? AND kept = 1",
+                                                [.text(namespace)]).map { try $0.text("item") })
+            try connection.forEachRow("""
                 SELECT m.body,o.id AS operation_id,o.binding AS binding_id,
                 json_extract(CAST(o.body AS TEXT),'$.receipt.requestId') AS request_id
                 FROM mappings m JOIN lineages l ON l.current_mapping = m.id
                 LEFT JOIN imports i ON i.id = m.intent
-                LEFT JOIN operations o ON o.id = coalesce(i.operation, json_extract(CAST(m.body AS TEXT),'$.entry.operationID'))
+                LEFT JOIN operations o ON o.id = i.operation
                 WHERE l.namespace = ?
-                """, [.text(namespace)]) {
-                let mapping = try Self.decode(SavedMapping.self, row.blob("body"))
+                """, [.text(namespace)]) { row in
+                let mapping = try decoder.decode(SavedMapping.self, from: row.blob(0))
                 var entry = mapping.entry
                 entry.origin = mapping.origin
                 entry.version = mapping.proof?.version
                 entry.retention = mapping.proof?.retention
                 entry.compactResources = mapping.compactResources
-                if case .text(let operation)? = row.values["operation_id"],
-                   case .text(let binding)? = row.values["binding_id"],
+                var operationValue = row.values[1], bindingValue = row.values[2], requestValue = row.values[3]
+                // Adopted copies have no import intent; ordinary migrated rows have no operation.
+                if operationValue == .null, let id = entry.operationID,
+                   let operation = try Self.operation(id, connection) {
+                    operationValue = .text(operation.id.uuidString)
+                    bindingValue = .text(operation.bindingID.uuidString)
+                    requestValue = operation.receipt.map { .text($0.requestID.uuidString) } ?? .null
+                }
+                if case .text(let operation) = operationValue,
+                   case .text(let binding) = bindingValue,
                    let bindingID = UUID(uuidString: binding) {
                     entry.operationID = UUID(uuidString: operation)
                     entry.bindingID = bindingID
-                    if case .text(let request)? = row.values["request_id"] { entry.requestID = UUID(uuidString: request) }
+                    if case .text(let request) = requestValue { entry.requestID = UUID(uuidString: request) }
                     if information[bindingID] == nil {
                         information[bindingID] = try Self.metadata("binding:" + binding, as: BindingInformation.self, connection)
                     }
@@ -263,25 +297,24 @@ extension BackupStore {
                 entries[mapping.originalID] = entry
             }
             var backed: [String: CompactLedger.BackedUp] = [:]
-            for row in try connection.rows("SELECT original, body FROM legacy_backed_up WHERE namespace = ?", [.text(namespace)]) {
-                backed[try row.text("original")] = try Self.decode(CompactLedger.BackedUp.self, row.blob("body"))
+            for (original, entry) in try connection.mapRows(
+                "SELECT original, body FROM legacy_backed_up WHERE namespace = ?", [.text(namespace)],
+                { (try $0.text(0), try decoder.decode(CompactLedger.BackedUp.self, from: $0.blob(1))) }) {
+                backed[original] = entry
             }
             for row in try connection.rows("""
                 SELECT o.body FROM operations o JOIN lineages l ON l.current_operation = o.id
                 WHERE l.namespace = ? AND o.backup = 'retained' AND l.current_mapping IS NULL
                 """, [.text(namespace)]) {
-                let operation = try Self.decode(Operation.self, row.blob("body"))
+                let operation = try decoder.decode(Operation.self, from: row.blob("body"))
                 guard let receipt = operation.receipt, let manifest = operation.manifest else { continue }
                 backed[operation.itemID] = .init(serverAssetID: receipt.version.assetID,
                     originalBytes: manifest.resources.reduce(0) { $0 + $1.size }, backedUpAt: operation.updatedAt,
-                    kept: try !connection.rows("SELECT 1 FROM decisions WHERE namespace = ? AND item = ? AND kept = 1",
-                                               [.text(namespace), .text(operation.itemID)]).isEmpty,
+                    kept: kept.contains(operation.itemID),
                     origin: operation.origin, version: receipt.version, requestID: receipt.requestID,
                     bindingID: operation.bindingID, operationID: operation.id)
             }
             for key in entries.keys { backed[key] = nil }
-            let kept = try Set(connection.rows("SELECT item FROM decisions WHERE namespace = ? AND kept = 1",
-                                                [.text(namespace)]).map { try $0.text("item") })
             var pendingImports = Set<String>()
             for row in try connection.rows("""
                 SELECT i.body AS intent, o.body AS operation FROM imports i
@@ -292,14 +325,14 @@ extension BackupStore {
                 AND json_extract(CAST(i.body AS TEXT),'$.phase') = 'created'
                 AND json_extract(CAST(o.body AS TEXT),'$.lease.stage') = 'finalization'
                 """, [.text(namespace)]) {
-                let intent = try Self.decode(ImportIntent.self, row.blob("intent"))
-                let operation = try Self.decode(Operation.self, row.blob("operation"))
+                let intent = try decoder.decode(ImportIntent.self, from: row.blob("intent"))
+                let operation = try decoder.decode(Operation.self, from: row.blob("operation"))
                 guard !operation.attention, operation.lease?.epoch == operation.epoch,
                       intent.operationEpoch == operation.epoch, let identifier = intent.createdIdentifier else { continue }
                 pendingImports.insert(identifier)
             }
             return LedgerProjection(entries: entries, backedUp: backed, kept: kept, pendingImports: pendingImports,
-                                    legacyChecks: try Self.legacyChecks(namespace: namespace, connection))
+                                    legacyChecks: try Self.legacyChecks(namespace: namespace, connection, decoder: decoder))
         }
     }
 

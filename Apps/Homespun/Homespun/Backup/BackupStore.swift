@@ -745,7 +745,7 @@ actor BackupStore {
         try database.transaction { connection in
             let marker = try connection.rows("SELECT value FROM meta WHERE key = 'process'").first
             if let marker, try decode(UUID.self, marker.blob("value")) == processID { return }
-            for row in try connection.rows("SELECT body FROM operations") {
+            for row in try connection.rows("SELECT body FROM operations WHERE json_extract(CAST(body AS TEXT),'$.lease') IS NOT NULL") {
                 var operation = try decode(Operation.self, row.blob("body"))
                 if operation.lease != nil {
                     operation.lease = nil
@@ -753,7 +753,7 @@ actor BackupStore {
                     try write(operation, connection)
                 }
             }
-            for row in try connection.rows("SELECT body FROM imports") {
+            for row in try connection.rows("SELECT body FROM imports WHERE json_extract(CAST(body AS TEXT),'$.phase') = 'mutating'") {
                 var intent = try decode(ImportIntent.self, row.blob("body"))
                 if intent.phase == .mutating {
                     intent.phase = .uncertain
@@ -764,7 +764,7 @@ actor BackupStore {
                     }
                 }
             }
-            for row in try connection.rows("SELECT body FROM transfers") {
+            for row in try connection.rows("SELECT body FROM transfers WHERE status NOT IN ('completed','failed','intent')") {
                 var transfer = try decode(Transfer.self, row.blob("body"))
                 guard !transfer.state.terminal, transfer.state != .intent else { continue }
                 transfer.state = .unknown

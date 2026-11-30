@@ -48,6 +48,14 @@ struct ActivityTab: View {
                     }
                     .listRowBackground(Theme.card)
                 }
+                if job.waitingForServer, job.hasPendingWork || job.isRunning {
+                    Section {
+                        InlineNotice(tone: .info, title: "Waiting for \(model.library.serverName)…",
+                                     message: "Backups continue when the connection returns.")
+                            .accessibilityIdentifier("queue.waiting")
+                    }
+                    .listRowBackground(Theme.card)
+                }
                 if let message = model.library.legacyNotice {
                     Section {
                         HStack(alignment: .top) {
@@ -196,6 +204,7 @@ struct ActivityTab: View {
         guard settings.isPaired else { return "Not set up yet" }
         if settings.needsBackupUpdate { return "Update \(server) · new photos are waiting" }
         if model.job.queueProblem != nil { return "Backup queue needs attention · \(server)" }
+        if model.job.waitingForServer, model.job.hasPendingWork || model.job.isRunning { return "Waiting for \(server)…" }
         if model.job.pausedCount > 0, !model.job.isRunning { return "Paused selections are saved · \(server)" }
         if model.job.remoteCount > 0, !model.job.isRunning { return "Processing on \(server)" }
         if model.job.isRunning { return model.job.isPaused ? "Paused · \(server)" : "Backing up to \(server)" }

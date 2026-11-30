@@ -2,10 +2,51 @@
 import Foundation
 import HomespunCore
 import Security
+import Synchronization
 import Testing
 @testable import Homespun
 
 @MainActor @Suite(.serialized) struct AppSettingsTests {
+    @Test func launchReachabilityTransitionsDoNotRebuildTheLegacyGridButTrustChangesDo() async throws {
+        let name = "legacy-trust-refresh-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = URL.applicationSupportDirectory.appendingPathComponent(name)
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let (settings, session) = try pairedSettings(defaults: defaults, relaunch: true)
+        defer { session.invalidateAndCancel() }
+        let ledger = CompactLedger(url: folder.appendingPathComponent("ledger.json"))
+        let job = CompactJob(settings: settings, ledger: ledger)
+        let controller = LibraryController(settings: settings, job: job,
+            premium: Premium(ownBuild: false, listens: false),
+            automatic: AutomaticMode(url: folder.appendingPathComponent("automatic.json"), system: false),
+            copyFinder: CopyFinder(url: folder.appendingPathComponent("finder.json")))
+        let builds = Mutex(0)
+        controller.library.badgeBuildGate = { builds.withLock { $0 += 1 } }
+        let trust = settings.connectionTrust
+        let refresh = Task { await settings.refreshServerInfo() }
+        do {
+            try await pendingRequest()
+            try await ServerCheckProtocol.succeed()
+            await refresh.value
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(settings.connectionTrust == trust && settings.serverStatus == .reachable)
+            #expect(builds.withLock { $0 } == 0, "checking/reachable are not changes to the authenticated trust")
+            settings.unpair()
+            for _ in 0..<100 where builds.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(builds.withLock { $0 } > 0, "Becoming blocked still invalidates and refreshes the legacy badges")
+            await controller.stopAndWait()
+            try await ledger.store.close()
+        } catch {
+            refresh.cancel()
+            await controller.stopAndWait()
+            try? await ledger.store.close()
+            throw error
+        }
+    }
+
     @Test func repeatedOldServerChecksKeepTheFirstUpdateNoticeDateUntilSupportChanges() throws {
         let name = "backup-support-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))

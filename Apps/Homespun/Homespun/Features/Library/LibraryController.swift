@@ -69,6 +69,7 @@ final class LibraryController {
     private var legacyCount = 0
     private var dismissedLegacyNotice: String?
     @ObservationIgnored private var legacyChecksInvalidated = false
+    @ObservationIgnored private var observedLegacyTrust: ServerTrust?
     @ObservationIgnored private var firstGridShown = false
     @ObservationIgnored private var deferredLegacyProjection: BackupStore.LedgerProjection?
     @ObservationIgnored private var firstGridRefreshStarted = false
@@ -188,26 +189,31 @@ final class LibraryController {
             self.scheduleRefreshGrid()
         }
         job.onRunFinished = { [weak self] in
-            self?.finishingBackups += 1
+            guard let self, !self.retired, !self.suspended else { return }
+            self.finishingBackups += 1
             Task { [weak self] in
-                guard let self, self.admit() else { return }
+                guard let self else { return }
+                guard self.admit() else {
+                    self.finishingBackups = max(0, self.finishingBackups - 1)
+                    return
+                }
                 defer { self.finishedOperation() }
                 await self.jobFinished()
-                self.finishingBackups -= 1
+                self.finishingBackups = max(0, self.finishingBackups - 1)
                 if !self.settings.isDemo { await Telemetry.shared.flush() }
             }
         }
         observeLegacyTrust()
     }
 
-    private func observeLegacyTrust() {
-        guard !retired, !settings.isDemo else { return }
-        withObservationTracking {
-            if case .blocked = settings.connectionTrust { legacyChecksInvalidated = true }
+    @discardableResult private func observeLegacyTrust() -> Bool {
+        guard !retired, !settings.isDemo else { return false }
+        let trust = withObservationTracking {
+            settings.connectionTrust
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.retired else { return }
-                self.observeLegacyTrust()
+                guard self.observeLegacyTrust() else { return }
                 guard self.admit() else { return }
                 defer { self.finishedOperation() }
                 self.legacyCheckTask?.cancel()
@@ -215,6 +221,10 @@ final class LibraryController {
                 await self.refreshGrid()
             }
         }
+        let changed = observedLegacyTrust.map { $0 != trust } ?? false
+        observedLegacyTrust = trust
+        if case .blocked = trust { legacyChecksInvalidated = true }
+        return changed
     }
 
     var isRemoving: Bool { if case .checking = removal { true } else { false } }
@@ -474,7 +484,8 @@ final class LibraryController {
         if case .checking(let message) = removal { inputs.removing = message }
         if job.isRunning || job.hasPendingWork || finishingBackups > 0 {
             let run = job.runProgress
-            let detail = job.isRunning ? (run.current?.name ?? "Preparing")
+            let detail = job.waitingForServer ? "Waiting for \(serverName)…"
+                : job.isRunning ? (run.current?.name ?? "Preparing")
                 : job.hasRemoteWork ? "Processing on \(serverName)"
                 : finishingBackups > 0 ? "Finishing compact copies" : "Waiting to continue"
             inputs.backingUp = (run.done, run.total, detail)

@@ -139,6 +139,12 @@ covers both making the copy on the server and saving it to this iPhone. Details 
 steps; the item is not ready to free up until its saved copy is verified.
 Ready items can be reviewed from Free Up while other backups continue. Confirming removal waits
 for local backup work to stop; backups can be paused in Activity.
+Reopening the app restores saved queue history without counting earlier completions as a new
+backup or changing the last-backup date. Unfinished selections resume with their own progress.
+Temporary connection failures leave selections saved and retry with backoff while the app is
+active, showing a neutral “Waiting for…” message rather than Needs Attention. Successful
+reconnection clears the queue notice; Try Again clears it before rechecking. Persistent processing,
+identity and storage problems still need attention.
 
 Videos play in the item viewer, with Play/Pause and a position slider below the picture.
 The viewer zooms over the whole app from the tapped thumbnail, without changing the tabs or
@@ -379,6 +385,10 @@ uncached `LedgerProjection`, `FirstRefreshGrid`, `RefreshQueue` and the asynchro
 the matching intervals and badge-build events in `Interactions`. These local logs contain
 only timings and counts. Job updates are replayed into an in-progress badge build; earlier-backup
 scanning starts after the first grid frame (or two seconds after launch on another tab). Neither change bypasses Free Up's readiness or proof checks.
+Concurrent launch projection requests share one ledger read. Reachability checks rebuild earlier-backup
+badges only when authenticated trust changes. Ledger reads reuse decoders and indexed columns, share
+repeated server-origin decoding, and leave already-current legacy checks untouched. The first grid
+still waits for the real ledger state; no provisional badges authorize selection, Restore or Free Up.
 
 ## Homespun Server
 

@@ -110,6 +110,7 @@ final class CompactJob {
     /// When the current run started, and its items in order (kept until the next run starts).
     private(set) var runStarted: Date?
     private var runIDs: [UUID] = []
+    @ObservationIgnored private var runOperations = Set<UUID>()
     private var compactIDs: [UUID: String] = [:]
     /// Finished runs are recorded here for Activity › History.
     var history: RunHistory?
@@ -138,6 +139,7 @@ final class CompactJob {
     @ObservationIgnored private var pausedIDs = Set<UUID>()
     private(set) var pausedCount = 0
     private(set) var queueProblem: String?
+    private(set) var waitingForServer = false
     private(set) var queueLoaded = false
     private(set) var remoteCount = 0
     private(set) var hasRemoteWork = false
@@ -154,18 +156,26 @@ final class CompactJob {
     var canAdmitOffline: Bool { coordinator.context.map { settings.matchesBackupBinding($0.binding) } ?? false }
 
     init(settings: AppSettings, ledger: CompactLedger = CompactLedger(), compactor: (any Compacting)? = nil,
-         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retrySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         retryNow: @escaping @Sendable () -> Date = { Date() }) {
         self.settings = settings
         self.ledger = ledger
         suppliedCompactor = compactor
         coordinator = BackupCoordinator(store: ledger.store, photos: settings.photos, namespace: ledger.namespace,
-                                        discoverySleep: discoverySleep)
+                                        discoverySleep: discoverySleep, retrySleep: retrySleep, retryNow: retryNow)
         coordinator.changed = { [weak self] ids in self?.project(ids) }
         coordinator.admitted = { [weak self] ids, bindingID in
             guard let self, !self.retired, !self.suspended, let origin = self.activeOrigin,
                   let binding = self.coordinator.context?.binding, binding.id == bindingID,
                   binding.origin == origin else { return }
             for id in ids { self.admissionSeeds[id] = UUID() }
+            if self.pendingIDs.isEmpty, !self.isRunning, self.runProgress.done == self.runProgress.total {
+                self.runIDs = []
+                self.runOperations = []
+                self.runProgress = RunProgress()
+                self.runStarted = Date()
+            }
             self.refreshPending()
         }
         coordinator.progress = { [weak self] id, message in self?.stageProgress(id, message: message) }
@@ -178,6 +188,7 @@ final class CompactJob {
             }
         }
         coordinator.failed = { [weak self] error in self?.showQueueProblem(error) }
+        coordinator.recovered = { [weak self] in self?.queueRecovered() }
         coordinator.notifyReady = { [weak self] context in
             guard let self, !self.settings.isDemo, !self.retired, !self.suspended else { return false }
             return try await BackupReadyAlerts.post(context: context, ledger: self.ledger, photos: self.settings.photos,
@@ -191,7 +202,18 @@ final class CompactJob {
         if settings.needsBackupUpdate, let failure = error as? ServerClient.Failure,
            failure.status == 404 || failure.status == 405 { queueProblem = nil; return }
         if AppSettings.isCancellation(error) { return }
+        if ServerClient.isTransient(error) {
+            waitingForServer = true
+            return
+        }
+        waitingForServer = false
         queueProblem = error.localizedDescription
+    }
+
+    func queueRecovered() {
+        guard !retired, !suspended else { return }
+        waitingForServer = false
+        queueProblem = nil
     }
 
     private func project(_ ids: Set<UUID>) {
@@ -279,7 +301,19 @@ final class CompactJob {
             Dictionary(Self.prepare(unknown, trigger: .manual, backUpOnly: [], photos: photos).map { ($0.assetIdentifier, $0) },
                        uniquingKeysWith: { first, _ in first })
         }.value
+        var compactBytes: [UUID: Int] = [:]
+        var triggers: [UUID: RunHistory.Trigger] = [:]
+        for operation in current {
+            if operation.delivery == .importedVerified,
+               let intent = try await ledger.store.importIntent(operation.id) {
+                compactBytes[operation.id] = intent.expected.reduce(0) { $0 + $1.size }
+            }
+            if positions[operation.id] == nil {
+                triggers[operation.id] = try await ledger.store.admissionInformation(operation.id)?.trigger ?? .manual
+            }
+        }
         guard !retired else { return }
+        // Admissions can reset the run while store reads suspend. Apply one page without yielding.
         var progress = runProgress
         var terminal = false
         for operation in current {
@@ -290,15 +324,15 @@ final class CompactJob {
                 compactInProgress.remove(operation.itemID)
                 if let index = positions[oldID] {
                     let old = items[index].state, superseded = State.notYet("An earlier request is preserved; a newer selection owns this item.")
-                    updateProgress(&progress, old: old, new: superseded)
+                    if runOperations.contains(oldID) { updateProgress(&progress, old: old, new: superseded) }
                     items[index].state = superseded
                 }
             }
             currentOperationByItem[operation.itemID] = operation.id
             projected[operation.id] = operation
             var state = Self.project(operation, kept: kept.contains(operation.itemID))
-            if case .saved(let original, _) = state, let intent = try await ledger.store.importIntent(operation.id) {
-                state = .saved(originalBytes: original, compactBytes: intent.expected.reduce(0) { $0 + $1.size })
+            if case .saved(let original, _) = state, let bytes = compactBytes[operation.id] {
+                state = .saved(originalBytes: original, compactBytes: bytes)
             }
             guard !retired else { return }
             pendingIDs.remove(operation.id)
@@ -311,33 +345,42 @@ final class CompactJob {
             if inProgress { compactInProgress.insert(operation.itemID) }
             else { compactInProgress.remove(operation.itemID) }
             let previous = positions[operation.id].map { items[$0].state }
+            let joinsRun = !runOperations.contains(operation.id)
+                && (!state.isFinished || queueLoaded && previous == nil || admissionSeeds[operation.id] != nil)
+            if joinsRun { runOperations.insert(operation.id) }
             let index: Int
             if let old = positions[operation.id] {
                 index = old
                 let before = items[index].state
-                updateProgress(&progress, old: before, new: state)
+                if runOperations.contains(operation.id) {
+                    if joinsRun { runIDs.append(items[index].id) }
+                    updateProgress(&progress, old: joinsRun ? nil : before, new: state)
+                }
                 items[index].state = state
                 states[operation.itemID] = state
                 if before.phase != state.phase || wasCompactInProgress != inProgress {
                     noteChange(operation.itemID, state)
-                    if before.phase != state.phase, state.phase == .saved { terminal = true }
+                    if before.phase != state.phase, state.phase == .saved, runOperations.contains(operation.id) { terminal = true }
                 }
             } else {
                 let description = descriptions[operation.itemID]
                 let item = Item(assetIdentifier: operation.itemID, name: description?.name ?? "Item",
                                 symbol: description?.symbol ?? "photo", state: state,
-                                trigger: try await ledger.store.admissionInformation(operation.id)?.trigger ?? .manual,
+                                trigger: triggers[operation.id] ?? .manual,
                                 backUpOnly: !operation.wantsCompact)
                 index = items.count
                 items.append(item)
-                runIDs.append(item.id)
-                updateProgress(&progress, old: nil, new: state)
+                if joinsRun {
+                    runIDs.append(item.id)
+                    updateProgress(&progress, old: nil, new: state)
+                }
                 positions[operation.id] = index
                 states[operation.itemID] = state
                 noteChange(operation.itemID, state)
-                if state.phase == .saved { terminal = true }
+                if state.phase == .saved, joinsRun { terminal = true }
             }
-            if state.isFinished, previous?.isFinished != true, previous != nil || queueLoaded {
+            if state.isFinished, previous?.isFinished != true,
+               previous != nil || queueLoaded || admissionSeeds[operation.id] != nil {
                 RenderProbe.count("job.finished")
             }
             retainedIDs.remove(operation.id); remoteIDs.remove(operation.id); pausedIDs.remove(operation.id)
@@ -358,7 +401,7 @@ final class CompactJob {
         if hasRemoteWork != !remoteIDs.isEmpty { hasRemoteWork = !remoteIDs.isEmpty }
         retainedCount = retainedIDs.count
         pausedCount = pausedIDs.count
-        progress.total = items.count
+        progress.total = runOperations.count
         runProgress = progress
         refreshPending()
         if isRunning, !settings.isDemo {
@@ -436,6 +479,7 @@ final class CompactJob {
 
     func refreshQueue() async {
         guard !retired, !suspended, suppliedCompactor == nil else { return }
+        queueProblem = nil
         guard !settings.needsBackupUpdate else { queueProblem = nil; return }
         let started = ContinuousClock.now
         let signpost = PerfMonitor.signposter.beginInterval("RefreshQueue", id: PerfMonitor.signposter.makeSignpostID())
@@ -554,6 +598,8 @@ final class CompactJob {
     }
 
     private func resetPresentationFacts() {
+        waitingForServer = false
+        queueProblem = nil
         let previous = compactInProgress
         compactInProgress = []
         pendingIDs = []
