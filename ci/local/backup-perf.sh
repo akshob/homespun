@@ -12,11 +12,14 @@ RESULT=$BASE/results/perf-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$RESULT" "$DD"
 cd "$ROOT/Apps/Homespun"
 SIM=""; SERVER=""; OWNS_DATA=0
+TRACEWATCH=""; TRACEPID=""
 DATA=$BASE/servers/8899
 cleanup() {
     local code=$?
     trap - EXIT INT TERM HUP
     set +e
+    [[ -n $TRACEWATCH ]] && kill "$TRACEWATCH" 2>/dev/null
+    [[ -f $RESULT/trace-pid.txt ]] && { TRACEPID=$(cat "$RESULT/trace-pid.txt"); kill "$TRACEPID" 2>/dev/null; }
     if [[ -n $SERVER ]]; then
         local -a children
         children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
@@ -52,13 +55,29 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
 [[ $BUNDLE == photos.homespun.app || $BUNDLE == photos.homespun.app.dev ]] || exit 2
 PHOTOS=("$MEDIA"/*.JPG(N))
 (( ${#PHOTOS} == 35000 )) || { print -u2 "Expected exactly 35000 synthetic photos."; exit 2; }
-SIM=$(xcrun simctl create "HS Agent Perf" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \
-    com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+TEMPLATE_FILE=$BASE/fix-perf-template.txt
+if [[ ! -f $TEMPLATE_FILE ]]; then
+    SIM=$(xcrun simctl create "HS Agent Perf Source" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \
+        com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+    xcrun simctl boot "$SIM"
+    xcrun simctl bootstatus "$SIM" -b > "$RESULT/source-boot.log" 2>&1
+    printf '%s\0' "${PHOTOS[@]}" | xargs -0 -n 500 xcrun simctl addmedia "$SIM"
+    xcrun simctl shutdown "$SIM"
+    print "$SIM" > "$TEMPLATE_FILE"
+    SIM=""
+fi
+TEMPLATE=$(cat "$TEMPLATE_FILE")
+xcrun simctl list devices available --json | python3 -c '
+import json,sys
+devices=json.load(sys.stdin)["devices"]
+assert any(d["udid"]==sys.argv[1] and d["name"]=="HS Agent Perf Source"
+           for group in devices.values() for d in group), "Not this harness'\''s source simulator"
+' "$TEMPLATE"
+SIM=$(xcrun simctl clone "$TEMPLATE" "HS Agent Perf")
 print "$SIM" > "$RESULT/simulator.txt"
 xcrun simctl boot "$SIM"
 xcrun simctl bootstatus "$SIM" -b > "$RESULT/boot.log" 2>&1
 xcrun simctl privacy "$SIM" grant photos "$BUNDLE"
-printf '%s\0' "${PHOTOS[@]}" | xargs -0 -n 500 xcrun simctl addmedia "$SIM"
 xcrun simctl install "$SIM" "$APP"
 sleep 90
 values=()
@@ -100,6 +119,19 @@ done
 (( ready )) || exit 2
 CODE=$("$SERVER_BIN" pair --minutes 60 | sed -n 's/^Pairing code: \([A-Z0-9-]*\).*/\1/p')
 [[ -n $CODE ]] || exit 2
+if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
+    (
+        while ! grep -q "test11BackUpTwentyItemsWhileGridIsStill.*started" "$RESULT/ui.log" 2>/dev/null; do sleep 0.5; done
+        while ! grep -q 'Tap "compact.selected"' <(tail -n 150 "$RESULT/ui.log") 2>/dev/null; do sleep 0.1; done
+        pid=$(xcrun simctl spawn "$SIM" launchctl list | awk -v bundle="$BUNDLE" \
+            'index($3, "UIKitApplication:" bundle "[") == 1 && $1 ~ /^[0-9]+$/ {print $1}')
+        [[ $pid == <-> ]] || exit 2
+        xcrun xctrace record --template 'Time Profiler' --attach "$pid" --time-limit 15s \
+            --output "$RESULT/backup.trace" > "$RESULT/trace.log" 2>&1 &
+        print "$!" > "$RESULT/trace-pid.txt"
+        wait
+    ) & TRACEWATCH=$!
+fi
 code=0
 TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:8899 TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST_RUNNER_HOMESPUN_PERF=1 \
@@ -109,4 +141,5 @@ TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST
 xcrun xcresulttool get test-results summary --path "$RESULT/Performance.xcresult" > "$RESULT/summary.json"
 grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" > "$RESULT/budgets.log"
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
+[[ -n $TRACEWATCH ]] && { kill "$TRACEWATCH" 2>/dev/null || true; wait "$TRACEWATCH" 2>/dev/null || true; TRACEWATCH=""; }
 exit $code
