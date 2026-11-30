@@ -329,6 +329,7 @@ final class CompactJob {
             current: current, transient: transient, problem: problem, preparing: preparing > 0,
             paused: isPaused, progressBlocked: allDeferred && activeLeases == 0), previous: status, now: now)
         status = derived.status
+        if PerfMonitor.shared.enabled { PerfMonitor.shared.framePhase = status.phase.rawValue }
         if backupActive != status.isActive { backupActive = status.isActive }
         if backupHint != status.problem?.title { backupHint = status.problem?.title }
         statusDeadline?.cancel()
@@ -713,10 +714,14 @@ final class CompactJob {
     private func updateBackupFrames() {
         let wanted = suppliedCompactor == nil && !retired && !suspended && coordinator.isForegroundActive
             && activeOrigin != nil && hasPendingWork
-        guard wanted != measuresBackupFrames else { return }
-        measuresBackupFrames = wanted
-        if wanted { PerfMonitor.shared.framesBegan("backup") }
-        else { PerfMonitor.shared.framesEnded("backup") }
+        if wanted != measuresBackupFrames {
+            measuresBackupFrames = wanted
+            if wanted { PerfMonitor.shared.framesBegan("backup", warmUp: 0.75, waitsForWork: true) }
+            else { PerfMonitor.shared.framesEnded("backup") }
+        }
+        if PerfMonitor.shared.enabled, wanted, items.contains(where: {
+            if case .working = $0.state { true } else { false }
+        }) { PerfMonitor.shared.framesReady("backup") }
     }
 
     func suspendAndWait() async {
