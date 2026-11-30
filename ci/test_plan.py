@@ -49,6 +49,20 @@ class PackagePlanTests(unittest.TestCase):
         for key in ("server", "telemetry", "site", "app"):
             self.assertFalse(result[key], key)
 
+    def test_build_only_compiles_bundles_without_running_other_suites(self):
+        result = plan({"MODE": "manual", "UI_INPUT": "build"}, [])
+        self.assertTrue(result["app"])
+        self.assertEqual(result["ui"], [])
+        for key in ("server", "telemetry", "site", "package", "unit"):
+            self.assertFalse(result[key], key)
+
+    def test_existing_modes_keep_their_app_unit_tests(self):
+        for env in ({"MODE": "manual", "UI_INPUT": "none"},
+                    {"MODE": "manual", "UI_INPUT": "duo-grid"},
+                    {"MODE": "pr", "DRAFT": "true"}, {"MODE": "main"}):
+            with self.subTest(env=env):
+                self.assertTrue(plan(env, ["Apps/Homespun/project.yml"])["unit"])
+
 
 class TargetedUIPlanTests(unittest.TestCase):
     def test_old_server_fixture_is_extended_only(self):

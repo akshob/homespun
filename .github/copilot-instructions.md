@@ -149,6 +149,8 @@ and may not exist in other checkouts.
   `gh workflow run ci.yml --ref <branch> -f ui=quick|full`. Read only the run's summary and
   failures (`gh run watch`, `gh run view <id> --log-failed`, `gh run download` for screenshots).
   macOS machines are few (five at once): push in batches.
+  Agents: run `gh workflow run ci.yml --ref <branch> -f ui=build` before full lanes when the app
+  can't be built locally. It uses one macOS job to build the app and test bundles, without tests.
 - Everything runs on GitHub's machines (the repository is public). Never attach a self-hosted
   runner to this repository; performance budgets run from a separate private repository. Test
   servers use their own data and ports, never a real server's (port 8787).
