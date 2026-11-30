@@ -1,0 +1,133 @@
+#!/bin/zsh
+# SPDX-License-Identifier: Apache-2.0
+# Opt-in regression harness, not a CI lane. Usage: backup-smoothness.sh <synthetic JPG folder> [8890..8899]
+set -eu
+set -o pipefail
+export PATH=/opt/homebrew/bin:$PATH
+BASE=$HOME/homespun-agent-run
+cd "$BASE"
+PHOTO_DIR=${1:?Pass a read-only folder of synthetic JPGs}
+PORT=${2:-8890}
+[[ $PORT == 889[0-9] ]] || { print -u2 "Only ports 8890–8899 are allowed."; exit 2; }
+ROOT=$BASE/src
+DD=$BASE/dd
+SERVER_BIN=$ROOT/.build/release/homespun-server
+DATA=$BASE/servers/$PORT
+RESULT=$BASE/results/$(date -u +%Y%m%dT%H%M%SZ)-$PORT
+MEDIA=$BASE/media
+[[ -d $ROOT/.git || -f $ROOT/.git ]] && [[ -x $SERVER_BIN ]] || exit 2
+[[ ! -e $DATA ]] || { print -u2 "Refusing to overwrite existing test data: $DATA"; exit 2; }
+if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
+    print -u2 "Test port $PORT is already in use."
+    exit 2
+fi
+mkdir -p "$RESULT" "$MEDIA" "$DATA/originals"
+SIM=""; SERVER=""; LOGPID=""; TESTPID=""; GENERATOR=""
+cleanup() {
+    local exitCode=$?
+    trap - EXIT INT TERM HUP
+    set +e
+    local -a children
+    children=()
+    if [[ -n $SERVER ]]; then
+        children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
+        printf '%s\n' "${children[@]}" > "$RESULT/server-child-pids.txt"
+    fi
+    for pid in "$TESTPID" "$LOGPID" "$GENERATOR" "$SERVER" "${children[@]}"; do
+        if [[ -n $pid ]]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+    done
+    if [[ -n $SIM ]]; then
+        xcrun simctl shutdown "$SIM" >> "$RESULT/cleanup.log" 2>&1
+        xcrun simctl delete "$SIM" >> "$RESULT/cleanup.log" 2>&1
+    fi
+    rm -rf -- "$DATA"
+    print -r -- "simulator=$SIM; server PID=$SERVER; data removed=$([[ ! -e $DATA ]] && echo yes)" \
+        >> "$RESULT/cleanup.log"
+    local health=$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' https://127.0.0.1:8787/api/v1/health)
+    print -r -- "real server: $health" | tee -a "$RESULT/cleanup.log"
+    print -r -- "results: $RESULT"
+    exit $exitCode
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+git -C "$ROOT" rev-parse HEAD > "$RESULT/commit.txt"
+PHOTOS=("$PHOTO_DIR"/*.JPG(N))
+(( ${#PHOTOS} >= 70 )) || { print -u2 "Need at least 70 synthetic JPGs."; exit 2; }
+PHOTOS=("${PHOTOS[@]:0:70}")
+VIDEOS=()
+for n in {1..30}; do
+    video=$MEDIA/smooth-1080p15-v1-$(printf '%02d' $n).mp4
+    if [[ ! -s $video ]]; then
+        # Unique pixels and capture times: every original must have its own SHA-256 identity.
+        ffmpeg -hide_banner -loglevel error -nostdin -y \
+            -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -f lavfi -i "sine=frequency=$((300+n*19)):sample_rate=48000" \
+            -t 15 -vf "hue=h=$((n*11))" -c:v libx264 -preset veryfast -crf 18 -threads 2 \
+            -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart \
+            -metadata creation_time="2020-01-02T12:00:$(printf '%02d' $n)Z" \
+            "$MEDIA/partial.mp4" >> "$RESULT/media.log" 2>&1 &
+        GENERATOR=$!
+        wait "$GENERATOR"; GENERATOR=""
+        mv "$MEDIA/partial.mp4" "$video"
+    fi
+    VIDEOS+=("$video")
+done
+printf '%s\n' "${PHOTOS[@]}" "${VIDEOS[@]}" > "$RESULT/media-files.txt"
+du -ch "${PHOTOS[@]}" "${VIDEOS[@]}" | tail -1 > "$RESULT/media-size.txt"
+
+SIM=$(xcrun simctl create "HS Agent $PORT" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \
+    com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+print -r -- "$SIM" > "$RESULT/simulator.txt"
+xcrun simctl boot "$SIM"
+xcrun simctl bootstatus "$SIM" -b > "$RESULT/boot.log" 2>&1
+xcrun simctl privacy "$SIM" grant photos photos.homespun.app.dev
+xcrun simctl addmedia "$SIM" "${PHOTOS[@]}" "${VIDEOS[@]}"
+
+export HOMESPUN_DATA=$DATA HOMESPUN_ORIGINALS=$DATA/originals HOMESPUN_HOST=127.0.0.1 \
+    HOMESPUN_PORT=$PORT HOMESPUN_NAME="Home Mac (test)" HOMESPUN_PUBLIC_URL=https://127.0.0.1:$PORT \
+    HOMESPUN_VIDEO_WORKERS=1 HOMESPUN_PHOTO_WORKERS=1
+"$SERVER_BIN" certificate > "$RESULT/certificate.txt"
+PIN=$(sed -n 's/^curl: --pinnedpubkey //p' "$RESULT/certificate.txt")
+[[ -n $PIN ]] || { print -u2 "No test-server TLS pin."; exit 2; }
+"$SERVER_BIN" serve > "$RESULT/server.log" 2>&1 & SERVER=$!
+print -r -- "$SERVER" > "$RESULT/server-pid.txt"
+ready=0
+for attempt in {1..60}; do
+    kill -0 "$SERVER"
+    if [[ $(curl -sk --pinnedpubkey "$PIN" --max-time 2 -o /dev/null -w '%{http_code}' \
+        "https://127.0.0.1:$PORT/api/v1/health") == 200 ]]; then ready=1; break; fi
+    sleep 0.5
+done
+(( ready )) || { print -u2 "Test server did not become ready."; exit 2; }
+PAIR=$("$SERVER_BIN" pair --minutes 60)
+CODE=$(print -r -- "$PAIR" | sed -n 's/^Pairing code: \([A-Z0-9-]*\).*/\1/p')
+LINK=$(print -r -- "$PAIR" | grep -o 'homespun://pair[^ ]*' | head -1)
+[[ -n $CODE && -n $LINK ]] || { print -u2 "No test-server pairing code/link."; exit 2; }
+
+xcrun simctl spawn "$SIM" log stream --level debug --style compact \
+    --predicate 'subsystem == "photos.homespun.app"' > "$RESULT/app-stream.log" 2>&1 & LOGPID=$!
+cd "$ROOT/Apps/Homespun"
+# Xcode's -retry-tests-on-failure is a bare flag (there is no "NO" argument). Omit it,
+# and cap repetitions at one: absolutely no automatic retry, unlike the ordinary CI lanes.
+TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
+TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
+    xcodebuild test-without-building -project Homespun.xcodeproj -scheme Homespun \
+    -destination "id=$SIM" -derivedDataPath "$DD" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
+    -only-testing:HomespunUITests/BackupSmoothnessUITests -test-iterations 1 \
+    -parallel-testing-enabled NO -test-timeouts-enabled YES \
+    -default-test-execution-time-allowance 1100 -maximum-test-execution-time-allowance 1100 \
+    > "$RESULT/xcodebuild.log" 2>&1 & TESTPID=$!
+exitCode=0
+wait "$TESTPID" || exitCode=$?
+TESTPID=""
+xcrun simctl spawn "$SIM" log show --last 30m --info --debug --style compact \
+    --predicate 'subsystem == "photos.homespun.app"' > "$RESULT/app.log" 2>&1 || true
+xcrun xcresulttool get test-results tests --path "$RESULT/BackupSmoothness.xcresult" > "$RESULT/tests.json" || true
+xcrun xcresulttool get test-results summary --path "$RESULT/BackupSmoothness.xcresult" > "$RESULT/summary.json" || true
+xcrun xcresulttool export attachments --path "$RESULT/BackupSmoothness.xcresult" \
+    --output-path "$RESULT/attachments" > "$RESULT/attachment-export.log" 2>&1 || true
+grep -E 'SMOOTH |error:|Test Case.*(passed|failed|skipped)|TEST (SUCC|FAIL)' "$RESULT/xcodebuild.log" \
+    > "$RESULT/timeline-and-failures.txt" || true
+cat "$RESULT/timeline-and-failures.txt"
+exit $exitCode

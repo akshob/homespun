@@ -45,6 +45,7 @@ struct ActivityTab: View {
                 if let problem = job.queueProblem, !model.settings.needsBackupUpdate {
                     Section {
                         InlineNotice(tone: .error, title: "Backup queue needs attention", message: problem)
+                            .accessibilityIdentifier("activity.queueProblem")
                     }
                     .listRowBackground(Theme.card)
                 }
@@ -79,6 +80,7 @@ struct ActivityTab: View {
                 if job.remoteCount > 0 {
                     Section("On your server") {
                         Text("\(job.remoteCount) compact copies are processing. Their originals are already backed up.")
+                            .accessibilityIdentifier("activity.remote")
                         Text("Remote processing doesn't keep this iPhone awake. Open Homespun to check results; iOS may also allow a background run.")
                             .font(.subheadline).foregroundStyle(Theme.secondaryLabel)
                     }

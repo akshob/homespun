@@ -255,6 +255,7 @@ struct LibraryView: View, Equatable {
                     .accessibilityIdentifier("queue.retry")
             }
             .padding(.horizontal)
+            .accessibilityIdentifier("library.queueProblem")
         }
         if controller.showsRemoteNotice {
             InlineNotice(tone: .info, title: "Compact copies are processing on your server",

@@ -15,6 +15,18 @@ pull request; the extended suite runs after the merge; everything runs every nig
 Pushing a branch runs nothing: open a draft pull request for the build and unit tests, mark it ready
 for the quick checks, or use Run workflow.
 
+### Opt-in backup smoothness reproduction
+
+`ci/local/backup-smoothness.sh <synthetic JPG folder> [8890..8899]` runs
+`BackupSmoothnessUITests` once, without automatic retries, against the already-built scratch
+checkout and derived data under `~/homespun-agent-run`. It seeds 70 synthetic photos and caches
+30 generated 1080p, 15-second videos. It requires an explicitly authorised local Mac,
+Xcode 27.2, XcodeGen, FFmpeg and the iPhone 17 Pro simulator runtime. Never use personal media.
+The harness records the UI timeline, result bundle and app/server logs under `results/`,
+then deletes its fresh simulator and test-server data and stops its recorded server PID.
+This intentionally failing regression is opt-in, not added to the ordinary CI lanes until fixed.
+Its status checks span the entire manual selection, including remote encoding and import.
+
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
   is named as flaky in the summary, and a test that fails twice still fails the run.
