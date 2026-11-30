@@ -325,6 +325,9 @@ struct LibraryView: View, Equatable {
         }
         // Normal states always have a subtitle, so connection changes don't resize the title.
         let demo = settings.isDemo ? "Demo · " : ""
+        if controller.job.backupActive {
+            return demo + "Backing up to \(controller.serverName)"
+        }
         let state = controller.library.state
         if filter != .all || media != .all {
             let name = filter == .all ? media.title : filter.title
