@@ -36,7 +36,7 @@ struct WatchStatusView: View {
             if let snapshot {
                 Section {
                     row("Ready to free up", FactSymbol.ready, StatusWords.ready(snapshot.ready))
-                    row("Last backup", FactSymbol.backup, StatusWords.lastBackup(snapshot.lastBackup, now: now))
+                    row(snapshot.backupProgress == nil ? "Last backup" : "Backup", FactSymbol.backup, StatusWords.backup(snapshot, now: now))
                     let reachable = snapshot.server?.reachable ?? false
                     row("Server", reachable ? FactSymbol.server : FactSymbol.unreachable, StatusWords.server(snapshot.server))
                     row("Automatic Mode", FactSymbol.automatic, StatusWords.automatic(snapshot.automatic))

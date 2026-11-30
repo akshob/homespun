@@ -18,6 +18,15 @@ final class LongRun {
     static let minimumItems = 10
 
     private var runID: UUID?
+    private var episodeRequested = false
+
+    func ensureRun(items: Int, server: String) {
+        guard items >= Self.minimumItems, !episodeRequested else { return }
+        episodeRequested = true
+        begin(items: items, server: server)
+    }
+
+    func endEpisode() { episodeRequested = false }
 
     /// Asks iOS to keep this run going in the background, if it's long enough to need it. Never
     /// stops the run: if iOS says no (or raises), the run simply carries on while Homespun is open.
@@ -130,7 +139,7 @@ final class LongRun {
         }
         var ended = false
         let work = Task {
-            do { try await job.runOpportunity() }
+            do { try await job.runOpportunity(continuous: true) }
             catch { if !Task.isCancelled { job.showQueueProblem(error) } }
             ended = true
         }
@@ -139,7 +148,7 @@ final class LongRun {
         // Hundredths of an item, never going backwards.
         var reported: Int64 = 0, step = "", stepStarted = Date()
         while completion.result == nil, !ended {
-            let progress = job.runProgress
+            let progress = job.runProgress, status = job.status
             let current = progress.current.map { "\($0.asset) \(job.currentMessage)" } ?? ""
             if current != step {
                 step = current
@@ -147,10 +156,12 @@ final class LongRun {
             }
             let fraction = progress.current == nil ? 0
                 : Self.fraction(step: job.currentMessage, seconds: Date().timeIntervalSince(stepStarted))
-            reported = max(reported, Int64(progress.done) * 100 + Int64(fraction * 100))
-            task.progress.totalUnitCount = Int64(max(progress.total, 1)) * 100
+            reported = max(reported, Int64(status.counts.originalsSafe + status.counts.copiesSaved) * 100 + Int64(fraction * 100))
+            task.progress.totalUnitCount = Int64(max(status.counts.total, 1)) * 200
             task.progress.completedUnitCount = min(reported, task.progress.totalUnitCount)
-            task.updateTitle(task.title, subtitle: "\(progress.done) of \(progress.total)")
+            let server = job.settings.server?.name ?? "your server"
+            task.updateTitle(BackupStatusWords.title(status, server: server),
+                             subtitle: "\(status.counts.originalsSafe) of \(status.counts.total) safe")
             try? await Task.sleep(for: .seconds(1))
         }
         await work.value

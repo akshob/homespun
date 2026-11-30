@@ -22,7 +22,7 @@ struct ActivityTab: View {
         let attention = ActivityTab.attention(model)
         SplitNavigation(path: $path, defaultRoute: defaultRoute(attention: attention)) { selection in
             List(selection: selection) {
-                if job.isRunning {
+                if job.status.isVisible {
                     Section {
                         NowCard(job: job, server: model.library.serverName)
                         NavigationLink(value: Route.liveRun) {
@@ -41,20 +41,6 @@ struct ActivityTab: View {
                 }
                 if model.settings.needsBackupUpdate, !model.settings.updateNoticeDismissed {
                     Section { ServerUpdateNotice(controller: model.library) }.listRowBackground(Theme.card)
-                }
-                if let problem = job.queueProblem, !model.settings.needsBackupUpdate {
-                    Section {
-                        InlineNotice(tone: .error, title: "Backup queue needs attention", message: problem)
-                    }
-                    .listRowBackground(Theme.card)
-                }
-                if job.waitingForServer, job.hasPendingWork || job.isRunning {
-                    Section {
-                        InlineNotice(tone: .info, title: "Waiting for \(model.library.serverName)…",
-                                     message: "Backups continue when the connection returns.")
-                            .accessibilityIdentifier("queue.waiting")
-                    }
-                    .listRowBackground(Theme.card)
                 }
                 if let message = model.library.legacyNotice {
                     Section {
@@ -76,20 +62,30 @@ struct ActivityTab: View {
                     }
                     .listRowBackground(Theme.card)
                 }
-                if job.remoteCount > 0 {
-                    Section("On your server") {
-                        Text("\(job.remoteCount) compact copies are processing. Their originals are already backed up.")
-                        Text("Remote processing doesn't keep this iPhone awake. Open Homespun to check results; iOS may also allow a background run.")
-                            .font(.subheadline).foregroundStyle(Theme.secondaryLabel)
-                    }
-                    .listRowBackground(Theme.card)
-                }
                 JourneyCard(model: model) {
                     if let selection { selection.wrappedValue = .automatic } else { path.append(.automatic) }
                 }
                 readySection
-                if !attention.isEmpty {
+                if !attention.isEmpty || job.status.problem != nil {
                     Section("Needs attention") {
+                        if let problem = job.status.problem, !model.settings.needsBackupUpdate {
+                            InlineNotice(tone: .error, title: problem.title, message: problem.message)
+                                .accessibilityIdentifier("activity.queueProblem")
+                            if let action = problem.action {
+                                switch action {
+                                case .retry:
+                                    Button("Try Again") { job.retryQueueNow() }.accessibilityIdentifier("queue.retry")
+                                case .freeUpSpace:
+                                    Button("Review Working Space") { model.router.tab = .server }
+                                case .openServer, .updateServer:
+                                    Button("Check Server") { model.router.tab = .server }
+                                case .review:
+                                    Text("Your saved selections are preserved. Review the details before trying again.")
+                                        .font(.footnote).foregroundStyle(Theme.secondaryLabel)
+                                }
+                            }
+                        }
+                        if !attention.isEmpty {
                         NavigationLink(value: Route.attention) {
                             ActivityRow(symbol: "exclamationmark.triangle.fill", tint: Theme.red,
                                         title: "\(attention.count) need\(attention.count == 1 ? "s" : "") attention",
@@ -98,6 +94,7 @@ struct ActivityTab: View {
                         }
                         .accessibilityIdentifier("activity.attention")
                         .sidebarRow(Route.attention)
+                        }
                     }
                     .listRowBackground(Theme.card)
                 }
@@ -157,7 +154,7 @@ struct ActivityTab: View {
     /// What the detail shows beside the list on the open iPhone Duo until something is chosen: the
     /// backup going on, else the newest run, else what needs attention.
     private func defaultRoute(attention: [RunHistory.Item]) -> Route? {
-        if model.job.isRunning { return .liveRun }
+        if model.job.status.isActive { return .liveRun }
         if let run = model.history.runs.first { return .run(run.id) }
         return attention.isEmpty ? nil : .attention
     }
@@ -194,7 +191,7 @@ struct ActivityTab: View {
     }
 
     private var isEmpty: Bool {
-        !model.job.isRunning && model.history.runs.isEmpty && model.library.ready.count == 0
+        !model.job.status.isVisible && model.history.runs.isEmpty && model.library.ready.count == 0
              && model.job.remoteCount == 0 && model.job.pausedCount == 0 && model.job.queueProblem == nil
             && model.settings.freedBytes == 0 && !(model.premium.isUnlocked && model.automatic.enabled)
     }
@@ -203,11 +200,7 @@ struct ActivityTab: View {
         let settings = model.settings, server = model.library.serverName
         guard settings.isPaired else { return "Not set up yet" }
         if settings.needsBackupUpdate { return "Update \(server) · new photos are waiting" }
-        if model.job.queueProblem != nil { return "Backup queue needs attention · \(server)" }
-        if model.job.waitingForServer, model.job.hasPendingWork || model.job.isRunning { return "Waiting for \(server)…" }
-        if model.job.pausedCount > 0, !model.job.isRunning { return "Paused selections are saved · \(server)" }
-        if model.job.remoteCount > 0, !model.job.isRunning { return "Processing on \(server)" }
-        if model.job.isRunning { return model.job.isPaused ? "Paused · \(server)" : "Backing up to \(server)" }
+        if model.job.status.isVisible { return BackupStatusWords.title(model.job.status, server: server) }
         if case .unreachable = settings.serverStatus { return "Can't reach \(server)" }
         if attention > 0 { return "\(attention) need\(attention == 1 ? "s" : "") attention · \(server)" }
         if model.history.lastBackUp == nil { return "Nothing backed up yet · \(server)" }
@@ -258,30 +251,26 @@ private struct NowCard: View {
 
     var body: some View {
         let run = job.runProgress
-        let done = run.done, total = run.total
-        let fraction = total == 0 ? 0 : Double(done) / Double(total)
+        let status = job.status, counts = status.counts
+        let done = counts.originalsSafe, total = counts.total
+        let fraction = total == 0 ? 0 : Double(done + counts.copiesSaved) / Double(total * 2)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 ProgressRing(fraction: fraction)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(job.isPaused ? "Paused · \(done) of \(total) backed up"
-                         : "Backing up \(min(done + 1, total)) of \(total)")
+                    Text(BackupStatusWords.title(status, server: server))
                         .font(.headline).foregroundStyle(Theme.label)
-                    if job.isPaused {
-                        Text("Continue picks up where it stopped.").font(.subheadline)
-                            .foregroundStyle(Theme.secondaryLabel)
-                    } else if let current = run.current {
-                        Text("\(current.name) · \(job.currentMessage)").font(.subheadline).foregroundStyle(Theme.secondaryLabel)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
+                    Text(BackupStatusWords.detail(status, server: server)).font(.subheadline).foregroundStyle(Theme.secondaryLabel)
+                        .lineLimit(2).truncationMode(.middle)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue("\(done) of \(total)")
                 .accessibilityIdentifier("activity.now")
                 Spacer(minLength: 4)
                 // One glass capsule holding both controls.
-                HStack(spacing: 0) {
-                    if job.isPaused {
+                if status.phase.usesDevice || status.phase == .paused {
+                    HStack(spacing: 0) {
+                    if job.isPaused || status.phase == .paused {
                         Button { job.resume() } label: { control("Continue", "play.fill") }
                             .accessibilityIdentifier("activity.resume")
                     } else {
@@ -295,8 +284,13 @@ private struct NowCard: View {
                 .foregroundStyle(Theme.label)
                 .padding(.horizontal, 4)
                 .glassEffect(.regular.interactive(), in: .capsule)
+                }
             }
             ProgressView(value: fraction).tint(Theme.accent).accessibilityHidden(true)
+            Text("\(counts.originalsSafe) of \(counts.total) safe · \(counts.copiesSaved) compact copies saved")
+                .font(.footnote).foregroundStyle(Theme.secondaryLabel)
+                .accessibilityIdentifier("activity.phase")
+                .accessibilityValue(status.phase.rawValue)
             if let line = detailLine(run) {
                 Text(line).font(.footnote).foregroundStyle(Theme.secondaryLabel)
             }
@@ -326,12 +320,6 @@ private struct NowCard: View {
     /// "About 2 min left · 1.4 GB → 0.3 GB".
     private func detailLine(_ run: CompactJob.RunProgress) -> String? {
         var parts: [String] = []
-        let done = run.done
-        if !job.isPaused, done > 0, let started = job.runStarted, run.total > done {
-            let left = Date().timeIntervalSince(started) / Double(done) * Double(run.total - done)
-            let duration = Duration.seconds(max(left, 60))
-            parts.append("About \(duration.formatted(.units(allowed: [.hours, .minutes], width: .abbreviated, maximumUnitCount: 2))) left")
-        }
         let original = run.originalBytes, compact = run.compactBytes
         if original > 0 { parts.append("\(LibraryController.bytes(original)) → \(LibraryController.bytes(compact))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

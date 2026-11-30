@@ -165,6 +165,21 @@ extension BackupStore {
         }
     }
 
+    func clearDeferrals(bindingID: UUID) throws {
+        try mutateState { connection in
+            for row in try connection.rows("""
+                SELECT o.body FROM operations o JOIN lineages l ON l.current_operation = o.id
+                JOIN bindings b ON b.id = o.binding
+                WHERE o.binding = ? AND b.retired = 0 AND o.desired = 'active'
+                """, [.text(bindingID.uuidString)]) {
+                var operation = try Self.decode(Operation.self, row.blob("body"))
+                guard !operation.attention, operation.lease == nil, operation.notBefore != nil else { continue }
+                operation.notBefore = nil
+                try Self.write(operation, connection)
+            }
+        }
+    }
+
     func operationPage(namespace: String, after cursor: Int64 = 0, limit: Int = 200) throws -> OperationPage {
         guard cursor >= 0, (1...1_000).contains(limit) else { throw Failure.missingOperation }
         return try readState { connection in

@@ -211,7 +211,8 @@ enum AccessoryLadder {
         var paired = false
         var unreachable: String?
         var removing: String?
-        var backingUp: (done: Int, total: Int, current: String?)?
+        var backingUp: BackupStatus?
+        var serverName = "your server"
         var finished: (count: Int, bytes: Int, originals: Set<String>)?
         var readyCount = 0
         var readyBytes = 0
@@ -224,7 +225,7 @@ enum AccessoryLadder {
     enum State: Equatable {
         case unreachable(String)
         case removing(String)
-        case backingUp(done: Int, total: Int, current: String?, offer: Offer?)
+        case backingUp(BackupStatus, server: String, offer: Offer?)
         case almostFull(bytes: Int)
         case finished(count: Int, bytes: Int, originals: Set<String>)
         case ready(count: Int, bytes: Int)
@@ -233,7 +234,7 @@ enum AccessoryLadder {
 
     static func pick(_ inputs: Inputs) -> State? {
         // 1 · A blocking problem.
-        if inputs.paired, let name = inputs.unreachable { return .unreachable(name) }
+        if inputs.paired, let name = inputs.unreachable, inputs.backingUp?.isActive != true { return .unreachable(name) }
         // 2 · Running work.
         if let message = inputs.removing { return .removing(message) }
         if let run = inputs.backingUp {
@@ -245,7 +246,7 @@ enum AccessoryLadder {
             } else {
                 offer = nil
             }
-            return .backingUp(done: run.done, total: run.total, current: run.current, offer: offer)
+            return .backingUp(run, server: inputs.serverName, offer: offer)
         }
         // 3 · Space pressure: almost full and something real to free (T15).
         if let free = inputs.phoneFreeBytes, free < 2_000_000_000, inputs.readyBytes >= 500_000_000 {

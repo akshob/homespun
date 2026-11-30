@@ -221,7 +221,7 @@ struct LibraryView: View, Equatable {
         let empty = !store.isEmpty ? "" : controller.library.count == 0 ? "none"
             : filter == .notBackedUp && media == .all
                 ? "done.\(controller.serverName).\(controller.library.state.count(.needsAttention))" : "nothing.\(filter.rawValue)"
-        return [notice, empty, controller.job.queueProblem ?? "",
+        return [notice, empty, controller.job.status.problem?.title ?? "",
                 settings.needsBackupUpdate && !settings.updateNoticeDismissed ? controller.updateMessage : "",
                 controller.showsRemoteNotice ? "remote" : "", controller.legacyNotice ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -249,12 +249,12 @@ struct LibraryView: View, Equatable {
             .padding(.horizontal)
             .accessibilityIdentifier("library.legacy")
         }
-        if let problem = controller.job.queueProblem, !settings.needsBackupUpdate {
-            InlineNotice(tone: .warning, title: "Backup queue needs attention", message: problem) {
-                Button("Try Again") { Task { await controller.job.refreshQueue(); await controller.refreshGrid() } }
-                    .accessibilityIdentifier("queue.retry")
+        if controller.job.status.problem != nil, !settings.needsBackupUpdate {
+            Button { model.router.tab = .activity } label: {
+                Text("Backup needs attention · View").font(.footnote).foregroundStyle(Theme.secondaryLabel)
             }
             .padding(.horizontal)
+            .accessibilityIdentifier("library.backupHint")
         }
         if controller.showsRemoteNotice {
             InlineNotice(tone: .info, title: "Compact copies are processing on your server",

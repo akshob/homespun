@@ -57,8 +57,8 @@ final class LibraryController {
     /// Originals from the current Back Up; offered as each item's compact copy is verified.
     private var batch = Set<String>()
     private var started = false
-    /// Keep the running accessory until the finished/ready facts have arrived, without a hide/show.
-    private var finishingBackups = 0
+    @ObservationIgnored private var finishedRefresh: Task<Void, Never>?
+    @ObservationIgnored private var finishedRefreshAgain = false
     private var retired = false
     private var suspended = false
     private var operations = 0
@@ -190,17 +190,20 @@ final class LibraryController {
         }
         job.onRunFinished = { [weak self] in
             guard let self, !self.retired, !self.suspended else { return }
-            self.finishingBackups += 1
-            Task { [weak self] in
+            self.finishedRefreshAgain = true
+            guard self.finishedRefresh == nil else { return }
+            self.finishedRefresh = Task { [weak self] in
                 guard let self else { return }
-                guard self.admit() else {
-                    self.finishingBackups = max(0, self.finishingBackups - 1)
-                    return
-                }
-                defer { self.finishedOperation() }
-                await self.jobFinished()
-                self.finishingBackups = max(0, self.finishingBackups - 1)
-                if !self.settings.isDemo { await Telemetry.shared.flush() }
+                defer { self.finishedRefresh = nil }
+                repeat {
+                    self.finishedRefreshAgain = false
+                    guard self.admit() else { return }
+                    await self.jobFinished()
+                    self.finishedOperation()
+                    if !self.settings.isDemo { await Telemetry.shared.flush() }
+                    try? await Task.sleep(for: .seconds(2))
+                    if Task.isCancelled { return }
+                } while self.finishedRefreshAgain && !self.retired && !self.suspended
             }
         }
         observeLegacyTrust()
@@ -480,15 +483,11 @@ final class LibraryController {
     var accessoryInputs: AccessoryLadder.Inputs {
         var inputs = AccessoryLadder.Inputs()
         inputs.paired = settings.isPaired
+        inputs.serverName = serverName
         if case .unreachable = settings.serverStatus { inputs.unreachable = serverName }
         if case .checking(let message) = removal { inputs.removing = message }
-        if job.isRunning || job.hasPendingWork || finishingBackups > 0 {
-            let run = job.runProgress
-            let detail = job.waitingForServer ? "Waiting for \(serverName)…"
-                : job.isRunning ? (run.current?.name ?? "Preparing")
-                : job.hasRemoteWork ? "Processing on \(serverName)"
-                : finishingBackups > 0 ? "Finishing compact copies" : "Waiting to continue"
-            inputs.backingUp = (run.done, run.total, detail)
+        if job.status.isActive || job.status.phase == .done && finished == nil && ready.count == 0 {
+            inputs.backingUp = job.status
         }
         if let finished { inputs.finished = (finished.count, finished.bytes, Set(finished.originals)) }
         inputs.readyCount = ready.count
@@ -498,7 +497,7 @@ final class LibraryController {
         return inputs
     }
 
-    var showsRemoteNotice: Bool { job.hasRemoteWork && !job.hasPendingWork }
+    var showsRemoteNotice: Bool { false }
 
     /// Read at tap time, not captured from an earlier row's offer or its source.
     var freeUpOffer: AccessoryLadder.Offer? {
@@ -638,7 +637,7 @@ final class LibraryController {
         Announce.say("\(originals.count) backed up. \(Self.bytes(bytes)) can be freed.")
     }
 
-    func dismissFinished() { finished = nil }
+    func dismissFinished() { finished = nil; job.dismissDone() }
 
     @discardableResult
     func keepAsIs(_ id: String) async -> Bool {

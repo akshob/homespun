@@ -154,6 +154,11 @@ at half height: page the photo above it, expand the sheet, or swipe it down to c
 On the open iPhone Duo, Details is a column beside the photo.
 Connection and backup messages also float above the content: appearing or disappearing changes
 the scroll range, not the visible cells, tabs or title.
+Backup progress stays visible for the whole saved selection, including connection retries and
+server encoding. Activity distinguishes originals safely backed up, compact copies being made,
+and copies being saved to Photos. Temporary waits are neutral; problems needing a decision live
+in Activity, with only a quiet link from the Library.
+
 Autoplay follows the iPhone's accessibility setting. On the open iPhone Duo, Compare can show
 both videos side by side: they play, pause, seek and zoom together, with sound from one copy
 at a time. Sound switches between the original and the compact copy.
