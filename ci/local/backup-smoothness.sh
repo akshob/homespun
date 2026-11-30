@@ -59,6 +59,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 git -C "$ROOT" rev-parse HEAD > "$RESULT/commit.txt"
+if [[ ${HOMESPUN_SEED_MODE:-smooth} == standard ]]; then
+    PHOTOS=("$PHOTO_DIR"/*.(JPG|MOV|HEIC)(N))
+    (( ${#PHOTOS} > 0 )) || { print -u2 "No standard synthetic seed media."; exit 2; }
+    VIDEOS=()
+else
 PHOTOS=("$PHOTO_DIR"/*.JPG(N))
 (( ${#PHOTOS} >= 70 )) || { print -u2 "Need at least 70 synthetic JPGs."; exit 2; }
 PHOTOS=("${PHOTOS[@]:0:70}")
@@ -100,6 +105,18 @@ for n in {1..30}; do
     fi
     VIDEOS+=("$video")
 done
+fi
+RECENT=${HOMESPUN_RECENT_COUNT:-0}
+if (( RECENT > 0 )); then
+    for ((n=1; n<=RECENT; n++)); do
+        source=$BASE/media/smooth-photo-3072-v1-IMG_$(printf '%05d' $n).JPG
+        [[ -s $source ]] || { print -u2 "Generate the smooth fixtures before recent media."; exit 2; }
+        recent=$MEDIA/recent-$PORT-$n.JPG
+        cp "$source" "$recent"
+        exiftool -overwrite_original "-AllDates=$(date '+%Y:%m:%d %H:%M:%S')" "$recent" >/dev/null
+        PHOTOS+=("$recent")
+    done
+fi
 printf '%s\n' "${PHOTOS[@]}" "${VIDEOS[@]}" > "$RESULT/media-files.txt"
 du -ch "${PHOTOS[@]}" "${VIDEOS[@]}" | tail -1 > "$RESULT/media-size.txt"
 
@@ -141,6 +158,7 @@ TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" \
 TEST_RUNNER_HOMESPUN_SERVER="127.0.0.1:$PORT" TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
 TEST_RUNNER_HOMESPUN_REMOVE=1 \
+TEST_RUNNER_HOMESPUN_RECENT="$RECENT" \
 TEST_RUNNER_HOMESPUN_SMOOTH_UPLOAD_PACING="${UPLOAD_PACING:-1048576,200}" \
     xcodebuild test-without-building -xctestrun "$SPEC" \
     -destination "id=$SIM" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \

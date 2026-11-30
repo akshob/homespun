@@ -77,6 +77,7 @@ final class BackupSmoothnessUITests: XCTestCase {
         var activityLastAbsent: Date?
         var longestActivityAbsence: TimeInterval = 0
         var maximumCount = 0
+        var minimumCount: Int?
         var firstTotal: Int?
         var completed = false
         var finalCounts: [String: Int] = [:]
@@ -140,6 +141,7 @@ final class BackupSmoothnessUITests: XCTestCase {
                         violations.insert("Accessory count went backwards: \(maximumCount) to \(counts.done).")
                     }
                     maximumCount = max(maximumCount, counts.done)
+                    minimumCount = min(minimumCount ?? counts.done, counts.done)
                 } else if label != "Preparing backup" && !label.hasPrefix("Preparing backup,") {
                     violations.insert("Unparseable running accessory: \(label)")
                 }
@@ -199,7 +201,7 @@ final class BackupSmoothnessUITests: XCTestCase {
         }
         timeline.append("completed=\(completed); selected=\(selected); final=\(finalCounts); "
             + "longest accessory absence=\(longestAbsence); longest Activity absence=\(longestActivityAbsence); "
-            + "largest actual sample gap=\(largestSampleGap)")
+            + "largest actual sample gap=\(largestSampleGap); count min=\(minimumCount ?? 0); count max=\(maximumCount); total=\(firstTotal ?? 0)")
         XCTAssertNotNil(firstAppearance, "A manual backup never showed its status accessory.")
         XCTAssertLessThanOrEqual(longestAbsence, 1.5, "Running status disappeared while selected work remained.")
         XCTAssertLessThanOrEqual(longestActivityAbsence, 1.5, "Activity's Backing up status disappeared while selected work remained.")
