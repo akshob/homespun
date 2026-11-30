@@ -143,6 +143,19 @@ extension BackupStore {
         }
     }
 
+    func unfinishedUploadOperations(bindingID: UUID) throws -> Set<UUID> {
+        try readState { connection in
+            let rows = try connection.rows("""
+                SELECT DISTINCT t.operation FROM transfers t JOIN operations o ON o.id = t.operation
+                JOIN lineages l ON l.current_operation = o.id
+                WHERE o.binding = ? AND o.desired = 'active' AND o.backup IN ('uploading','verifying')
+                AND coalesce(json_extract(CAST(o.body AS TEXT),'$.attention'),0) = 0
+                AND t.status NOT IN ('completed','failed') AND json_extract(CAST(t.body AS TEXT),'$.kind') = 'upload'
+                """, [.text(bindingID.uuidString)])
+            return try Set(rows.compactMap { UUID(uuidString: try $0.text("operation")) })
+        }
+    }
+
     func nextDeviceRetry(binding: Binding, namespace: String, now: Date) throws -> Date? {
         try readState { connection in
             let row = try connection.rows("""
@@ -161,6 +174,21 @@ extension BackupStore {
             case .real(let value): return Date(timeIntervalSinceReferenceDate: value)
             case .integer(let value): return Date(timeIntervalSinceReferenceDate: Double(value))
             default: return nil
+            }
+        }
+    }
+
+    func clearDeferrals(bindingID: UUID) throws {
+        try mutateState { connection in
+            for row in try connection.rows("""
+                SELECT o.body FROM operations o JOIN lineages l ON l.current_operation = o.id
+                JOIN bindings b ON b.id = o.binding
+                WHERE o.binding = ? AND b.retired = 0 AND o.desired = 'active'
+                """, [.text(bindingID.uuidString)]) {
+                var operation = try Self.decode(Operation.self, row.blob("body"))
+                guard !operation.attention, operation.lease == nil, operation.notBefore != nil else { continue }
+                operation.notBefore = nil
+                try Self.write(operation, connection)
             }
         }
     }

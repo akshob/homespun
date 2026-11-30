@@ -129,6 +129,7 @@ struct BusyLabel: View {
 /// Spoken once when a long task starts or ends, never on every tick.
 enum Announce {
     @MainActor static func say(_ text: String) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
         AccessibilityNotification.Announcement(text).post()
     }
 }

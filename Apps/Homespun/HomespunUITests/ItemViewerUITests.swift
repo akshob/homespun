@@ -15,7 +15,7 @@ final class ItemViewerUITests: XCTestCase {
     @MainActor private func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"] + arguments
-        app.launch()
+        app.launchForTesting()
         return app
     }
 

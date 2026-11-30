@@ -15,7 +15,7 @@ final class ServerModeUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
-        app.launch()
+        app.launchForTesting()
 
         app.pair(address: address, code: code)
         attach(app, "Paired")
@@ -107,7 +107,7 @@ final class ServerModeUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
-        app.launch()
+        app.launchForTesting()
         XCTAssertTrue(app.isConnected(), "not paired with the server")
         app.openTab("Library")
         let atHome = app.gridItems("Original at home")

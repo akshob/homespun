@@ -18,20 +18,21 @@ import Testing
     // Almost full, with something real to free, outranks a finished backup.
     inputs.phoneFreeBytes = 1_000_000_000
     #expect(AccessoryLadder.pick(inputs) == .almostFull(bytes: 4_200_000_000))
-    // Running work outranks space; a blocking problem outranks everything.
-    inputs.backingUp = (3, 12, "IMG_2041.HEIC")
+    // A reachability check cannot replace a saved, progressing run.
+    let status = BackupStatus(phase: .uploading, counts: .init(total: 12, originalsSafe: 3), current: "Uploading 40%")
+    inputs.backingUp = status
     let finishedOffer = AccessoryLadder.Offer(count: 12, bytes: 1_400_000_000, originals: ["a"])
-    #expect(AccessoryLadder.pick(inputs) == .backingUp(done: 3, total: 12, current: "IMG_2041.HEIC", offer: finishedOffer))
+    #expect(AccessoryLadder.pick(inputs) == .backingUp(status, server: "your server", offer: finishedOffer))
     inputs.finished = nil
-    #expect(AccessoryLadder.pick(inputs) == .backingUp(done: 3, total: 12, current: "IMG_2041.HEIC",
+    #expect(AccessoryLadder.pick(inputs) == .backingUp(status, server: "your server",
         offer: .init(count: 37, bytes: 4_200_000_000, originals: nil)))
     inputs.readyCount = 0
-    #expect(AccessoryLadder.pick(inputs) == .backingUp(done: 3, total: 12, current: "IMG_2041.HEIC", offer: nil))
+    #expect(AccessoryLadder.pick(inputs) == .backingUp(status, server: "your server", offer: nil))
     inputs.unreachable = "Home Mac"
-    #expect(AccessoryLadder.pick(inputs) == .unreachable("Home Mac"))
+    #expect(AccessoryLadder.pick(inputs) == .backingUp(status, server: "your server", offer: nil))
     // Not paired: an unreachable name means nothing.
     inputs.paired = false
-    #expect(AccessoryLadder.pick(inputs) == .backingUp(done: 3, total: 12, current: "IMG_2041.HEIC", offer: nil))
+    #expect(AccessoryLadder.pick(inputs) == .backingUp(status, server: "your server", offer: nil))
 
     // New since the last backup: only with at least 50 items and 3 days, and nothing more urgent.
     var calm = AccessoryLadder.Inputs()

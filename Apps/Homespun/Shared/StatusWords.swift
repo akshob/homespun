@@ -38,6 +38,10 @@ enum StatusWords {
         return "\(day(backup.date, now: now, calendar: calendar))\(separator)\(items(backup.count))"
     }
 
+    static func backup(_ snapshot: StatusSnapshot, now: Date) -> String {
+        snapshot.backupProgress?.title ?? lastBackup(snapshot.lastBackup, now: now)
+    }
+
     /// "Home Mac · Connected", "Can't reach Home Mac", "No server yet".
     static func server(_ server: StatusSnapshot.Server?) -> String {
         guard let server else { return "No server yet" }
@@ -134,6 +138,7 @@ enum StatusWords {
         case .notPaired: return "Set up Homespun"
         case .facts:
             guard let snapshot, let server = snapshot.server else { return "Homespun" }
+            if let progress = snapshot.backupProgress { return progress.title }
             if !server.reachable { return "Can't reach \(server.name)" }
             if server.needsUpdate == true { return "Update \(server.name)" }
             if snapshot.ready.count > 0 { return readyHeadline(snapshot.ready) }
@@ -157,6 +162,7 @@ enum StatusWords {
                          "Last backup: \(lastBackup(snapshot.lastBackup, now: now, calendar: calendar))",
                          "Server: \(server(snapshot.server))",
                          "Automatic Mode: \(automatic(snapshot.automatic))"]
+            if let progress = snapshot.backupProgress { parts.insert("\(progress.title). \(progress.safe) of \(progress.total) safe", at: 0) }
             if watch { parts.append("Updated \(ago(snapshot.updatedAt, now: now))") }
             return parts.map(spokenFact).joined(separator: ". ") + "."
         }
@@ -166,6 +172,7 @@ enum StatusWords {
     static func link(_ snapshot: StatusSnapshot?) -> AppLink {
         guard let snapshot else { return .activity }
         guard snapshot.unlocked else { return .unlock(feature: "widgets") }
+        if snapshot.backupProgress != nil { return .activity }
         guard let server = snapshot.server, server.reachable else { return .server }
         return snapshot.ready.count > 0 ? .freeUp : .activity
     }

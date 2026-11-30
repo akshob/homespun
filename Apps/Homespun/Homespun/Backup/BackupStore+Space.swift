@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
+import os
 
 struct BackupSpacePolicy: Equatable, Sendable {
     var maximumTransientBytes: Int64
@@ -59,7 +60,7 @@ extension BackupStore {
             }
             let existing = try connection.rows("SELECT body FROM reservations WHERE id != ?", [.text(reservation.id.uuidString)])
                 .map { try Self.decode(Reservation.self, $0.blob("body")) }
-            let active = try connection.rows("SELECT id FROM transfers WHERE status NOT IN ('completed', 'failed')")
+            let active = try connection.rows("SELECT id FROM transfers WHERE status IN ('running', 'suspended', 'cancelling')")
             let activeIDs = Set(try active.map { try $0.text("id") })
             let reservations = existing + [reservation]
             let future = try Self.spaceSum(reservations.map(\.futureBytes))
@@ -75,7 +76,10 @@ extension BackupStore {
             for entry in reservations where entry.transferID.map({ !activeIDs.contains($0.uuidString) }) ?? true {
                 slots = try Self.spaceSum([slots, Int64(entry.taskSlots)])
             }
-            guard slots <= Int64(policy.maximumTransfers) else { throw BackupSpaceFailure.transferLimit }
+            guard slots <= Int64(policy.maximumTransfers) else {
+                AppLog.job.notice("transfer slot deferred: \(slots, privacy: .public) requested, limit \(policy.maximumTransfers, privacy: .public)")
+                throw BackupSpaceFailure.transferLimit
+            }
             if let old = try connection.rows("SELECT body FROM reservations WHERE id = ?", [.text(reservation.id.uuidString)]).first {
                 let previous = try Self.decode(Reservation.self, old.blob("body"))
                 guard previous.operationID == reservation.operationID, previous.epoch == reservation.epoch,

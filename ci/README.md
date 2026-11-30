@@ -20,6 +20,55 @@ Agents: run `gh workflow run ci.yml --ref <branch> -f ui=build` before full lane
 can't be built locally. This checks compilation without spending runners on unit or UI execution;
 it does not replace those tests.
 
+### Opt-in backup smoothness reproduction
+
+`ci/local/backup-smoothness.sh <synthetic JPG folder> [8890..8899]` runs
+`BackupSmoothnessUITests` once, without automatic retries, against the already-built scratch
+checkout and derived data under `~/homespun-agent-run`. It caches 70 full-size synthetic photo
+fixtures derived from the read-only source folder and 30 generated 1080p, 10-second videos
+(`VIDEO_SECONDS=10..20`, default 10, so full completion fits the 15-minute test cap).
+Small grid-test photos are enlarged only as test fixtures so they actually exercise compact-copy
+import, rather than being intentionally held unchanged (`PHOTO_MODE=source` preserves them).
+It requires an explicitly authorised local Mac,
+Xcode 27.2, XcodeGen, FFmpeg and the iPhone 17 Pro simulator runtime. Never use personal media.
+The harness records the UI timeline, result bundle and app/server logs under `results/`,
+then deletes its fresh simulator and test-server data and stops its recorded server PID.
+This long-running regression is opt-in, separate from the short PR UI lanes.
+Its status checks span the entire manual selection, including remote encoding and import.
+Like CI, it uses the built `.xctestrun` directly instead of resolving SwiftPM again.
+The test rejects non-loopback addresses and ports outside 8890–8899 before launching, and
+uses the existing Debug discovery allowlist with no entries so setup cannot probe other servers.
+`TRACE_QUEUE_ERRORS=1` optionally captures a one-shot, read-only LLDB stack at
+`CompactJob.showQueueProblem` in that simulator's exact app process; no app logging or
+backup behaviour is changed. It attaches only after pairing and selection, never during app
+startup. The normal run needs no debugger.
+The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial encoder backlog.
+The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
+`UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
+accessory are checked separately: one remaining stable must not mask flicker in the other.
+
+`HOMESPUN_AGENT_SOURCE` and `HOMESPUN_AGENT_DD` select owned scratch paths.
+`HOMESPUN_UI_CLASS` selects a regression class (or class/method); `HOMESPUN_SEED_MODE=standard`
+uses an existing read-only synthetic seed folder, and `HOMESPUN_RECENT_COUNT=3` adds recent
+full-size fixtures for Compact Later (`HOMESPUN_RECENT_SEED_COUNT=1` accounts for an already-recent
+seed video, matching `ci/later.sh`). Every local launch disables discovery and validates
+loopback-only pairing before launch. Active status identifiers are `job.progress` and
+`activity.now`; terminal Done uses `job.done` and `activity.done`, with `activity.phase`
+carrying the durable phase. The reproduction still requires constant totals, monotonic
+counts, complete verification, no attention/retry notice and no status gap over 1.5 seconds.
+
+`ci/local/backup-perf.sh <read-only 35000-photo folder>` builds Profile/HomespunPerf into
+owned derived data, creates and deletes its own measured large-library simulator, checks five launch
+samples against the 1200 ms median budget, and runs PerformanceUITests once against an
+isolated loopback server. It never uses or erases an existing performance simulator.
+Repeated measurements clone a synthetic-only `HS Agent Perf Source` owned by this harness;
+its UDID is recorded in `~/homespun-agent-run/fix-perf-template.txt` and its name is checked
+before cloning. After the final measurement, shut down and delete that exact source UDID
+and remove the marker. Keep result bundles and launch/budget logs for comparisons.
+`HOMESPUN_AGENT_PERF_DD` selects owned derived data; `HOMESPUN_PERF_TEST` selects one existing
+test without changing its assertions, and `HOMESPUN_PERF_TRACE=1` captures a bounded Time
+Profiler trace of the measured simulator's exact app PID.
+
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
   is named as flaky in the summary, and a test that fails twice still fails the run.

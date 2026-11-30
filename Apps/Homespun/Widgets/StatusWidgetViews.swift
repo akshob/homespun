@@ -101,7 +101,7 @@ struct SmallStatusView: View {
                     Spacer(minLength: 4)
                     VStack(alignment: .leading, spacing: 3) {
                         FactLine(symbol: FactSymbol.backup,
-                                 text: snapshot.lastBackup.map { StatusWords.day($0.date, now: entry.date) } ?? "No backups yet")
+                                 text: snapshot.backupProgress?.title ?? snapshot.lastBackup.map { StatusWords.day($0.date, now: entry.date) } ?? "No backups yet")
                         ServerLine(server: server)
                         FactLine(symbol: FactSymbol.automatic, text: "Automatic: \(StatusWords.automaticShort(snapshot.automatic).lowercased())")
                     }
@@ -128,7 +128,7 @@ struct MediumStatusView: View {
                     FactCell(title: "Ready to free up", symbol: FactSymbol.ready, value: StatusWords.ready(snapshot.ready),
                              link: snapshot.ready.count > 0 ? .freeUp : .activity, accent: true)
                     FactCell(title: "Last backup", symbol: FactSymbol.backup,
-                             value: StatusWords.lastBackup(snapshot.lastBackup, now: entry.date), link: .activity)
+                             value: StatusWords.backup(snapshot, now: entry.date), link: .activity)
                 }
                 GridRow {
                     let reachable = snapshot.server?.reachable ?? false
@@ -257,12 +257,12 @@ struct RectangularStatusView: View {
                         .widgetAccentable()
                         .accessibilityLabel("Ready to free up: \(StatusWords.spokenFact(StatusWords.ready(snapshot.ready)))")
                     ViewThatFits(in: .horizontal) {
-                        FactLine(symbol: FactSymbol.backup, text: StatusWords.lastBackup(snapshot.lastBackup, now: entry.date))
+                        FactLine(symbol: FactSymbol.backup, text: StatusWords.backup(snapshot, now: entry.date))
                         FactLine(symbol: FactSymbol.backup,
-                                 text: snapshot.lastBackup.map { StatusWords.day($0.date, now: entry.date) } ?? "No backups yet")
+                                 text: snapshot.backupProgress?.title ?? snapshot.lastBackup.map { StatusWords.day($0.date, now: entry.date) } ?? "No backups yet")
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Last backup: \(StatusWords.spokenFact(StatusWords.lastBackup(snapshot.lastBackup, now: entry.date)))")
+                    .accessibilityLabel("Backup: \(StatusWords.spokenFact(StatusWords.backup(snapshot, now: entry.date)))")
                     HStack(spacing: 8) {
                         ServerLine(server: server)
                             .accessibilityElement(children: .ignore)

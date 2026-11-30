@@ -166,6 +166,26 @@ extension BackupStore {
         }
     }
 
+    /// A lost upload-completion response must not leave its spool pinned after a verified receipt.
+    func finishVerifiedUploads(_ id: UUID) throws {
+        try mutateState { connection in
+            guard let operation = try Self.operation(id, connection), let receipt = operation.receipt else { return }
+            for row in try connection.rows("""
+                SELECT body FROM transfers WHERE operation = ? AND status NOT IN ('completed', 'failed')
+                """, [.text(id.uuidString)]) {
+                var transfer = try Self.decode(Transfer.self, row.blob("body"))
+                guard transfer.kind == .upload, transfer.version == receipt.version,
+                      receipt.originals.contains(where: {
+                          $0.state == .verified && $0.role == transfer.expected.role && $0.size == transfer.expected.size
+                              && $0.sha256.lowercased() == transfer.expected.sha256.lowercased()
+                      }) else { continue }
+                transfer.state = .completed
+                try Self.write(transfer, connection)
+                try connection.execute("DELETE FROM file_refs WHERE owner = ?", [.text("transfer:" + transfer.id.uuidString)])
+            }
+        }
+    }
+
     func recordResource(_ resource: Resource) throws {
         guard resource.descriptor.size > 0 else { throw Failure.invalidImport }
         try mutateState { connection in

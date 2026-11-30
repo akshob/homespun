@@ -43,7 +43,18 @@ struct BackupFiles: Sendable {
 
     static func prepareTransientDirectory(_ url: URL) throws { try directory(url, excludedFromBackup: true) }
 
-    func spaceObservation() throws -> BackupSpaceObservation {
+    func spaceObservation(readFile: (URL) throws -> PhotoResourceHandoff.File = PhotoResourceHandoff.file) throws -> BackupSpaceObservation {
+        do {
+            return try observeSpace(readFile: readFile)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            // Cleanup and atomic publication can move a file during enumeration. Never guess zero.
+            throw BackupSpaceFailure.capacityUnavailable
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            throw BackupSpaceFailure.capacityUnavailable
+        }
+    }
+
+    private func observeSpace(readFile: (URL) throws -> PhotoResourceHandoff.File) throws -> BackupSpaceObservation {
         let capacity = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
         var sizes: [PhotoResourceHandoff.Identity: Int64] = [:]
@@ -58,7 +69,7 @@ struct BackupFiles: Sendable {
                 let values = try url.resourceValues(forKeys: keys)
                 guard values.isSymbolicLink != true else { throw Failure.invalidFile }
                 if values.isRegularFile == true {
-                    let file = try PhotoResourceHandoff.file(url)
+                    let file = try readFile(url)
                     sizes[file.identity] = max(sizes[file.identity] ?? 0, file.bytes)
                 }
             }

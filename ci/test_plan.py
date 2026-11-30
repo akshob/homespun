@@ -42,6 +42,13 @@ class WatchPlanTests(unittest.TestCase):
 
 
 class PackagePlanTests(unittest.TestCase):
+    def test_build_runs_only_the_app_build(self):
+        result = plan({"MODE": "manual", "UI_INPUT": "build"}, [])
+        self.assertTrue(result["app"])
+        self.assertEqual(result["ui"], [])
+        for key in ("server", "telemetry", "site", "package"):
+            self.assertFalse(result[key], key)
+
     def test_package_retry_does_not_repeat_passing_checks(self):
         result = plan({"MODE": "manual", "UI_INPUT": "package"}, [])
         self.assertTrue(result["package"])

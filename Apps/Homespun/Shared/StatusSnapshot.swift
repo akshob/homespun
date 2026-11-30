@@ -25,6 +25,13 @@ struct StatusSnapshot: Codable, Equatable, Sendable {
         var needsUpdate: Bool? = nil
     }
 
+    struct BackupProgress: Codable, Equatable, Sendable {
+        var phase: String
+        var safe: Int
+        var total: Int
+        var copiesSaved: Int
+        var title: String
+    }
     struct Automatic: Codable, Equatable, Sendable {
         var enabled: Bool
         var lastRun: Date?
@@ -41,6 +48,7 @@ struct StatusSnapshot: Codable, Equatable, Sendable {
     var updatedAt: Date
     /// Old snapshots have no marker. Demo facts must never become the person's cached status.
     var demo: Bool?
+    var backupProgress: BackupProgress? = nil
 
     /// The same facts, whenever they were written or checked: nothing worth redrawing a widget for.
     func sameFacts(as other: StatusSnapshot?) -> Bool {

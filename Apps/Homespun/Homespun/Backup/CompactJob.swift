@@ -82,6 +82,20 @@ final class CompactJob {
     private(set) var states: [String: State] = [:]
     private(set) var runProgress = RunProgress()
     private(set) var currentMessage = ""
+    private(set) var status = BackupStatus()
+    /// The grid observes this coarse projection, not every progress tick of the run.
+    private(set) var backupHint: String?
+    private(set) var backupActive = false
+    @ObservationIgnored private var statusDeadline: Task<Void, Never>?
+    @ObservationIgnored private var statusUpdate: Task<Void, Never>?
+    @ObservationIgnored private var statusUpdatedAt = Date.distantPast
+    @ObservationIgnored private var transient: BackupStatusFacts.Transient?
+    @ObservationIgnored private var statusProblem: BackupStatus.Problem?
+    @ObservationIgnored private var activeLeases = 0
+    @ObservationIgnored private var statusMembers: [UUID: BackupStatusFacts.Member] = [:]
+    @ObservationIgnored private var spaceCanFreeItself = true
+    @ObservationIgnored private var spaceStalledSince: Date?
+    @ObservationIgnored private var spaceDeferredIDs = Set<UUID>()
     @ObservationIgnored var onPhaseChange: (@MainActor () -> Void)?
     @ObservationIgnored var onRunFinished: (@MainActor () -> Void)?
     @ObservationIgnored var onBindingChanged: (@MainActor () -> Void)?
@@ -170,25 +184,28 @@ final class CompactJob {
                   let binding = self.coordinator.context?.binding, binding.id == bindingID,
                   binding.origin == origin else { return }
             for id in ids { self.admissionSeeds[id] = UUID() }
-            if self.pendingIDs.isEmpty, !self.isRunning, self.runProgress.done == self.runProgress.total {
+            if self.status.phase == .done || self.status.phase == .idle || self.status.phase == .blocked && self.pendingIDs.isEmpty {
                 self.runIDs = []
                 self.runOperations = []
                 self.runProgress = RunProgress()
                 self.runStarted = Date()
+                self.status = BackupStatus()
             }
             self.refreshPending()
+            self.recomputeStatus(force: true)
         }
         coordinator.progress = { [weak self] id, message in self?.stageProgress(id, message: message) }
         coordinator.localWork = { [weak self] count in
             guard let self, !self.retired else { return }
-            let wasRunning = self.isRunning
             self.isRunning = count > 0
-            if !wasRunning, self.isRunning, !self.settings.isDemo {
-                _ = LongRun.shared.begin(items: self.runProgress.total, server: self.settings.server?.name ?? "your server")
+            self.activeLeases = count
+            if count == 0 {
+                self.runProgress.current = nil
+                self.currentMessage = ""
             }
+            self.recomputeStatus()
         }
-        coordinator.failed = { [weak self] error in self?.showQueueProblem(error) }
-        coordinator.recovered = { [weak self] in self?.queueRecovered() }
+        coordinator.event = { [weak self] event in self?.handle(event) }
         coordinator.notifyReady = { [weak self] context in
             guard let self, !self.settings.isDemo, !self.retired, !self.suspended else { return false }
             return try await BackupReadyAlerts.post(context: context, ledger: self.ledger, photos: self.settings.photos,
@@ -201,19 +218,160 @@ final class CompactJob {
         guard !retired else { return }
         if settings.needsBackupUpdate, let failure = error as? ServerClient.Failure,
            failure.status == 404 || failure.status == 405 { queueProblem = nil; return }
-        if AppSettings.isCancellation(error) { return }
-        if ServerClient.isTransient(error) {
-            waitingForServer = true
-            return
-        }
-        waitingForServer = false
-        queueProblem = error.localizedDescription
+        classifyProblem(error)
     }
 
     func queueRecovered() {
         guard !retired, !suspended else { return }
         waitingForServer = false
         queueProblem = nil
+        transient = nil
+        statusProblem = nil
+        spaceStalledSince = nil
+        spaceDeferredIDs = []
+        recomputeStatus()
+    }
+
+    private func handle(_ event: BackupCoordinator.Event) {
+        switch event {
+        case .deferred(let id, _, let error):
+            if let space = error as? BackupSpaceFailure, space == .workingSpaceRequired || space == .capacityUnavailable {
+                spaceDeferredIDs.insert(id)
+            }
+            classifyProblem(error)
+        case .itemFailed(_, let error): classifyProblem(error, itemFailed: true)
+        case .leaseEnded(let id):
+            if runProgress.current?.asset == projected[id]?.itemID {
+                runProgress.current = nil
+                currentMessage = ""
+                recomputeStatus()
+            }
+        case .syncFailed(let error): showQueueProblem(error)
+        case .recovered: queueRecovered()
+        }
+    }
+
+    private func classifyProblem(_ error: any Error, itemFailed: Bool = false) {
+        guard !retired else { return }
+        let now = Date()
+        switch BackupProblemClassifier.classify(error, itemFailed: itemFailed,
+            spaceCanFreeItself: spaceCanFreeItself || activeLeases > 1,
+            waitingSeconds: spaceStalledSince.map { now.timeIntervalSince($0) } ?? 0) {
+        case .ignore, .item: break
+        case .wait(let wait):
+            if transient?.wait != wait { transient = .init(wait: wait, since: now) }
+            if wait == .workingSpace, spaceStalledSince == nil { spaceStalledSince = now }
+            waitingForServer = wait == .connection || wait == .serverBusy
+        case .needsPerson(let problem):
+            transient = nil
+            statusProblem = problem
+            queueProblem = problem.message
+            waitingForServer = false
+        }
+        recomputeStatus()
+    }
+
+    private func recomputeStatus(force: Bool = false) {
+        guard !retired, suppliedCompactor == nil else { return }
+        let now = Date()
+        // Only descriptive progress may wait; durable projections and new problems publish immediately.
+        if !force, status.isVisible, statusProblem == status.problem,
+           now.timeIntervalSince(statusUpdatedAt) < 1 {
+            if statusUpdate == nil {
+                statusUpdate = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let self else { return }
+                    self.statusUpdate = nil
+                    self.recomputeStatus(force: true)
+                }
+            }
+            return
+        }
+        statusUpdate?.cancel()
+        statusUpdate = nil
+        statusUpdatedAt = now
+        let bindingID = coordinator.context?.binding.id
+        let ids = Set(runOperations.filter { id in
+            projected[id]?.bindingID == bindingID && projected[id]?.origin == activeOrigin
+        }).union(admissionSeeds.keys)
+        let members = ids.map { id in
+            admissionSeeds[id] != nil && !runOperations.contains(id) ? .init(bucket: .selected)
+                : statusMembers[id] ?? .init(bucket: .selected)
+        }
+        spaceCanFreeItself = ids.contains { id in
+            guard let operation = projected[id] else { return false }
+            return !spaceDeferredIDs.contains(id) && !operation.attention && operation.desired == .active
+                && (operation.backup != .retained && operation.manifest != nil
+                    || operation.backup == .retained && operation.wantsCompact
+                        && ![.held, .failed].contains(operation.compact) && operation.delivery != .importedVerified)
+        }
+        var problem = statusProblem
+        if transient?.wait == .workingSpace {
+            if spaceCanFreeItself { spaceStalledSince = nil }
+            else if spaceStalledSince == nil { spaceStalledSince = now }
+            if let since = spaceStalledSince, now.timeIntervalSince(since) >= 60 {
+                problem = .init(title: "More working space is needed",
+                    message: "Free some space on this iPhone or adjust the workspace limit, then retry your saved selection.", action: .freeUpSpace)
+                statusProblem = problem
+                queueProblem = problem?.message
+            }
+        }
+        let openIDs = ids.filter { id in
+            guard let member = statusMembers[id] else { return true }
+            return ![BackupStatusFacts.Bucket.saved, .kept, .failed, .paused].contains(member.bucket)
+        }
+        let allDeferred = !openIDs.isEmpty && openIDs.allSatisfy { id in
+            guard let operation = projected[id] else { return false }
+            return operation.notBefore.map { $0 > now } ?? false
+        }
+        let current = runProgress.current.map { "\($0.name) · \(currentMessage)" }
+        let derived = BackupStatusFacts.derive(.init(members: members, activeLeases: activeLeases,
+            current: current, transient: transient, problem: problem, preparing: preparing > 0,
+            paused: isPaused, progressBlocked: allDeferred && activeLeases == 0), previous: status, now: now)
+        status = derived.status
+        if backupActive != status.isActive { backupActive = status.isActive }
+        if backupHint != status.problem?.title { backupHint = status.problem?.title }
+        statusDeadline?.cancel()
+        var next = derived.nextDeadline
+        if transient?.wait == .workingSpace, let since = spaceStalledSince, problem == nil {
+            let escalation = since.addingTimeInterval(60)
+            if escalation > now { next = min(next ?? escalation, escalation) }
+        }
+        if let next {
+            statusDeadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0.01, next.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                self?.recomputeStatus()
+            }
+        }
+        if status.phase.usesDevice, !suspended, !settings.isDemo {
+            LongRun.shared.ensureRun(items: status.counts.total, server: settings.server?.name ?? "your server")
+        }
+        if status.phase == .idle || status.phase == .done || status.phase == .paused {
+            if !settings.isDemo { LongRun.shared.endEpisode() }
+        }
+    }
+
+    func retryQueueNow() {
+        control { [self] in
+            if statusProblem?.action == .freeUpSpace || transient?.wait == .workingSpace, let context = bindingContext,
+               settings.matchesBackupBinding(context.binding) {
+                let policy = try await settings.backupSpacePolicy(store: ledger.store)
+                guard settings.matchesBackupBinding(context.binding), !settings.needsBackupUpdate,
+                      bindingContext?.binding.id == context.binding.id else { throw CancellationError() }
+                try await coordinator.activate(context, policy: policy)
+            }
+            queueRecovered()
+            try await coordinator.retryDeferredNow()
+            project([])
+        }
+    }
+
+    func dismissDone() {
+        guard status.phase == .done else { return }
+        runOperations = []
+        runIDs = []
+        status = BackupStatus()
     }
 
     private func project(_ ids: Set<UUID>) {
@@ -286,10 +444,11 @@ final class CompactJob {
         refreshPending()
     }
 
-    private func refreshPending() {
+    private func refreshPending(publishFacts: Bool = false) {
         let pending = !pendingIDs.isEmpty || !admissionSeeds.isEmpty
         if hasPendingWork != pending { hasPendingWork = pending }
         updateBackupFrames()
+        recomputeStatus(force: publishFacts)
     }
 
     private func applyProjection(_ operations: [BackupStore.Operation]) async throws {
@@ -326,10 +485,14 @@ final class CompactJob {
                     let old = items[index].state, superseded = State.notYet("An earlier request is preserved; a newer selection owns this item.")
                     if runOperations.contains(oldID) { updateProgress(&progress, old: old, new: superseded) }
                     items[index].state = superseded
+                    statusMembers[oldID] = .init(bucket: .failed, isVideo: items[index].symbol == PhotoLibrary.Kind.video.symbol,
+                        originalSafe: projected[oldID]?.backup == .retained)
                 }
             }
             currentOperationByItem[operation.itemID] = operation.id
             projected[operation.id] = operation
+            statusMembers[operation.id] = BackupStatusFacts.member(operation, kept: kept.contains(operation.itemID),
+                isVideo: operation.manifest?.kind == .video || descriptions[operation.itemID]?.symbol == PhotoLibrary.Kind.video.symbol)
             var state = Self.project(operation, kept: kept.contains(operation.itemID))
             if case .saved(let original, _) = state, let bytes = compactBytes[operation.id] {
                 state = .saved(originalBytes: original, compactBytes: bytes)
@@ -403,10 +566,7 @@ final class CompactJob {
         pausedCount = pausedIDs.count
         progress.total = runOperations.count
         runProgress = progress
-        refreshPending()
-        if isRunning, !settings.isDemo {
-            _ = LongRun.shared.begin(items: progress.total, server: settings.server?.name ?? "your server")
-        }
+        refreshPending(publishFacts: true)
         if terminal { onRunFinished?() }
         scheduleHistory()
     }
@@ -468,6 +628,8 @@ final class CompactJob {
 
     private func stageProgress(_ id: UUID, message: String) {
         guard !retired, !suspended, let index = positions[id], let operation = projected[id],
+              coordinator.isWorking(id),
+              operation.delivery != .importedVerified,
               currentOperationByItem[operation.itemID] == id else { return }
         let state = State.working(message)
         if items[index].state.phase != .working { noteChange(operation.itemID, state) }
@@ -475,11 +637,13 @@ final class CompactJob {
         states[operation.itemID] = state
         currentMessage = message
         runProgress.current = .init(asset: operation.itemID, name: items[index].name)
+        recomputeStatus()
     }
 
     func refreshQueue() async {
         guard !retired, !suspended, suppliedCompactor == nil else { return }
         queueProblem = nil
+        statusProblem = nil
         guard !settings.needsBackupUpdate else { queueProblem = nil; return }
         let started = ContinuousClock.now
         let signpost = PerfMonitor.signposter.beginInterval("RefreshQueue", id: PerfMonitor.signposter.makeSignpostID())
@@ -535,10 +699,10 @@ final class CompactJob {
         try await work.value
     }
 
-    func runOpportunity() async throws {
+    func runOpportunity(continuous: Bool = false) async throws {
         guard !settings.needsBackupUpdate else { return }
         try await ensureContext()
-        try await coordinator.runOpportunity()
+        try await coordinator.runOpportunity(continuous: continuous, keepWaiting: { self.status.isActive })
     }
 
     func setVisible(_ visible: Bool) {
@@ -557,6 +721,9 @@ final class CompactJob {
 
     func suspendAndWait() async {
         suspended = true
+        statusDeadline?.cancel()
+        statusUpdate?.cancel()
+        statusUpdate = nil
         updateBackupFrames()
         contextWork?.cancel()
         coordinator.suspend()
@@ -600,6 +767,18 @@ final class CompactJob {
     private func resetPresentationFacts() {
         waitingForServer = false
         queueProblem = nil
+        statusProblem = nil
+        transient = nil
+        spaceDeferredIDs = []
+        spaceStalledSince = nil
+        runOperations = []
+        runIDs = []
+        status = BackupStatus()
+        backupHint = nil
+        backupActive = false
+        statusDeadline?.cancel()
+        statusUpdate?.cancel()
+        statusUpdate = nil
         let previous = compactInProgress
         compactInProgress = []
         pendingIDs = []
@@ -748,6 +927,12 @@ final class CompactJob {
             return Set(assetIdentifiers.filter { states[$0] != nil })
         }
         guard !retired, !suspended, !assetIdentifiers.isEmpty, authorized() else { return [] }
+        if status.phase == .idle || status.phase == .done {
+            runOperations = []
+            runIDs = []
+            runProgress = RunProgress()
+            status = BackupStatus()
+        }
         guard !settings.needsBackupUpdate else {
             queueProblem = nil
             if trigger != .automatic { settings.showingBackUpUpdate = true }
@@ -758,8 +943,10 @@ final class CompactJob {
             return []
         }
         preparing += 1
+        recomputeStatus()
         defer {
             preparing -= 1
+            recomputeStatus()
             if preparing == 0 {
                 let waiters = preparationWaiters
                 preparationWaiters = []
@@ -885,6 +1072,7 @@ final class CompactJob {
     func stop() {
         if suppliedCompactor == nil {
             isPaused = true
+            recomputeStatus()
             control { [self] in try await coordinator.pause(); project([]) }
             return
         }
@@ -934,6 +1122,7 @@ final class CompactJob {
     func resume() {
         if suppliedCompactor == nil {
             isPaused = false
+            recomputeStatus()
             control { [self] in try await coordinator.resume(); project([]) }
             return
         }

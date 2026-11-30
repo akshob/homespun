@@ -2,8 +2,7 @@
 import Foundation
 import HomespunCore
 
-/// Durable intent is in BackupStore. These owners represent only permitted local execution;
-/// neither a server encoder nor a discovery backoff holds isRunning, the screen, or LongRun.
+/// Durable intent is in BackupStore; leases represent only permitted local execution.
 @MainActor
 final class BackupCoordinator {
     #if DEBUG
@@ -63,13 +62,20 @@ final class BackupCoordinator {
     private var opportunityIDs = Set<UUID>()
     private var suspended = false
     var currentWorkspace: BackupWorkspace? { workspace }
+    func isWorking(_ id: UUID) -> Bool { active[id] != nil }
     var changed: @MainActor (Set<UUID>) async -> Void = { _ in }
     /// Committed intent for presentation, before `changed` can suspend; not an execution lease.
     var admitted: @MainActor (_ ids: [UUID], _ bindingID: UUID) -> Void = { _, _ in }
     var progress: @MainActor (UUID, String) -> Void = { _, _ in }
     var localWork: @MainActor (Int) -> Void = { _ in }
-    var failed: @MainActor (Error) -> Void = { _ in }
-    var recovered: @MainActor () -> Void = {}
+    enum Event {
+        case deferred(UUID, BackupStore.Stage, any Error)
+        case itemFailed(UUID, any Error)
+        case leaseEnded(UUID)
+        case syncFailed(any Error)
+        case recovered
+    }
+    var event: @MainActor (Event) -> Void = { _ in }
     var driverIdleGate: (@Sendable () async -> Void)?
     var notifyReady: @MainActor (BackupBindingContext) async throws -> Bool = { _ in false }
 
@@ -90,7 +96,7 @@ final class BackupCoordinator {
     private func configureSync() {
         resultSync.committed = { [weak self] context, ids in
             guard let self, self.context?.binding.id == context.binding.id, !self.retired else { return }
-            do { try await self.releaseRetainedSpools(ids) } catch { self.failed(error) }
+            do { try await self.releaseRetainedSpools(ids) } catch { self.event(.syncFailed(error)) }
             await self.changed(ids)
             self.drive()
         }
@@ -148,7 +154,7 @@ final class BackupCoordinator {
         configureSync()
         if let workspace {
             let recovery = try await workspace.reconcileInbox()
-            if !recovery.problems.isEmpty { failed(BackupStageFailure.blocked(recovery.problems.joined(separator: "\n"))) }
+            if !recovery.problems.isEmpty { event(.syncFailed(BackupStageFailure.blocked(recovery.problems.joined(separator: "\n")))) }
             await changed(recovery.recovered)
         }
         try await drainForegroundAttempts()
@@ -224,7 +230,7 @@ final class BackupCoordinator {
             scheduleDiscovery()
             throw error
         }
-        if !retired, !suspended, self.context?.binding.id == context.binding.id, retryAttempts.isEmpty { recovered() }
+        if !retired, !suspended, self.context?.binding.id == context.binding.id, retryAttempts.isEmpty { event(.recovered) }
         drive()
         scheduleDiscovery()
     }
@@ -268,13 +274,18 @@ final class BackupCoordinator {
                 repeat {
                     driveAgain = false
                     guard !retired, generation == mine, !Task.isCancelled, let context, let workspace else { return }
-                    for (stage, limit) in [(BackupStore.Stage.preparation, 2), (.upload, 2), (.finalization, 1)] {
+                    for (stage, limit) in [(BackupStore.Stage.finalization, 1), (.upload, 2), (.preparation, 2)] {
                         var slots = limit - active.values.count { $0.stage == stage }
                         guard slots > 0 else { continue }
                         var operations = try await store.deviceRunnable(stage, binding: context.binding,
                             namespace: namespace, limit: 200, now: retryNow()).filter { active[$0.id] == nil }
-                        if stage == .upload, let last = uploadOrder, let position = operations.firstIndex(where: { $0.id == last }) {
-                            operations = Array(operations.dropFirst(position + 1)) + Array(operations.prefix(position + 1))
+                        if stage == .upload {
+                            let started = try await store.unfinishedUploadOperations(bindingID: context.binding.id)
+                            var continuing = operations.filter { started.contains($0.id) }
+                            if let last = uploadOrder, let position = continuing.firstIndex(where: { $0.id == last }) {
+                                continuing = Array(continuing.dropFirst(position + 1)) + Array(continuing.prefix(position + 1))
+                            }
+                            operations = continuing + operations.filter { !started.contains($0.id) }
                         }
                         for operation in operations {
                             guard slots > 0, !retired, !suspended, !schedulingPaused, generation == mine,
@@ -293,7 +304,7 @@ final class BackupCoordinator {
                 await driverIdleGate?()
                 try await scheduleRetry(generation: mine)
             } catch {
-                if !(error is CancellationError) { failed(error) }
+                if !AppSettings.isCancellation(error) { event(.syncFailed(error)) }
             }
         }
     }
@@ -320,23 +331,29 @@ final class BackupCoordinator {
                 try await store.release(lease)
                 if lease.stage != .preparation, !retired, !suspended, generation == mine {
                     retryAttempts[operation.id] = nil
-                    if retryAttempts.isEmpty { recovered() }
+                    if retryAttempts.isEmpty { event(.recovered) }
                 }
             } catch {
                 do {
-                    if error is CancellationError || Task.isCancelled {
+                    if AppSettings.isCancellation(error) || Task.isCancelled {
                         try await store.deferLease(lease)
-                    } else if error is BackupSpaceFailure {
-                        try await store.deferLease(lease, until: Date().addingTimeInterval(30))
-                        failed(error)
+                    } else if let space = error as? BackupSpaceFailure {
+                        let delay: TimeInterval = space == .transferLimit ? 1 : 30
+                        if space != .transferLimit { retryAttempts[operation.id] = 0 }
+                        try await store.deferLease(lease, until: retryNow().addingTimeInterval(delay))
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) deferred \(delay, privacy: .public)s: \(String(describing: space), privacy: .public)")
+                        event(.deferred(operation.id, lease.stage, error))
                     } else if ServerClient.isTransient(error) {
                         let attempt = retryAttempts[operation.id, default: 0]
                         let delays: [TimeInterval] = [5, 15, 30, 60, 120, 300]
                         retryAttempts[operation.id] = min(attempt + 1, delays.count - 1)
                         try await store.deferLease(lease, until: retryNow().addingTimeInterval(delays[min(attempt, delays.count - 1)]))
-                        if !retired, !suspended, generation == mine { failed(error) }
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) retry \(attempt + 1, privacy: .public): \(Telemetry.Event.code(error), privacy: .public)")
+                        if !retired, !suspended, generation == mine { event(.deferred(operation.id, lease.stage, error)) }
                     } else if error is BackupDatabase.Failure || error is BackupDatabase.RollbackFailure {
-                        failed(error)
+                        retryAttempts[operation.id] = 0
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) storage deferred: \(Telemetry.Event.code(error), privacy: .public)")
+                        event(.deferred(operation.id, lease.stage, error))
                         try await store.deferLease(lease, until: Date().addingTimeInterval(30))
                     } else {
                         let current = try await store.operation(operation.id)
@@ -346,15 +363,17 @@ final class BackupCoordinator {
                             else { code = "stage_failed" }
                             try await store.fail(lease, code: code, message: error.localizedDescription)
                         }
-                        failed(error)
+                        AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) item failed: \(Telemetry.Event.code(error), privacy: .public)")
+                        event(.itemFailed(operation.id, error))
                     }
                 } catch {
                     // A retired epoch cannot overwrite a newer operation or a successful Photos fact.
-                    if (error as? BackupStore.Failure) != .staleOperation { failed(error) }
+                    if (error as? BackupStore.Failure) != .staleOperation { event(.syncFailed(error)) }
                 }
             }
             active[operation.id] = nil
             localWork(active.count)
+            event(.leaseEnded(operation.id))
             await changed([operation.id])
             if !retired, generation == mine {
                 drive()
@@ -442,6 +461,7 @@ final class BackupCoordinator {
             return
         }
         guard let receipt = operation.receipt else { throw BackupStore.Failure.invalidReceipt }
+        try await store.finishVerifiedUploads(operation.id)
         if receipt.backup == .retained {
             try await store.releaseOriginalSpools(operation.id)
             try await workspace.collectReleasedFiles()
@@ -554,6 +574,7 @@ final class BackupCoordinator {
         guard receipt.operationID == operation.id, receipt.version.origin == context.binding.origin,
               receipt.retention != .external || context.binding.mode == .immich else { throw BackupStore.Failure.invalidReceipt }
         _ = try await store.apply(receipt, operationID: operation.id, epoch: lease.epoch)
+        try await store.finishVerifiedUploads(operation.id)
         if receipt.backup == .retained {
             try await store.releaseOriginalSpools(operation.id)
             if let workspace { try await workspace.collectReleasedFiles() }
@@ -592,12 +613,13 @@ final class BackupCoordinator {
                     try await sync.synchronize(context)
                     guard !retired, visible, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
-                    if retryAttempts.isEmpty { recovered() }
+                    if retryAttempts.isEmpty { event(.recovered) }
                     drive()
                 } catch {
                     if Task.isCancelled { return }
                     if error is CancellationError { continue }
-                    failed(error)
+                    AppLog.job.notice("backup discovery retry: \(Telemetry.Event.code(error), privacy: .public)")
+                    event(.syncFailed(error))
                     if let failure = error as? ServerClient.Failure,
                        failure.code == BackupAPI.ErrorCode.historyChanged || failure.code == BackupAPI.ErrorCode.unsupportedPreview {
                         restart = false
@@ -740,6 +762,7 @@ final class BackupCoordinator {
                 let page = try await store.operationPage(namespace: namespace, after: cursor)
                 cursor = page.cursor
                 for operation in page.operations where operation.bindingID == context.binding.id && operation.backup == .retained {
+                    try await store.finishVerifiedUploads(operation.id)
                     try await store.releaseOriginalSpools(operation.id)
                 }
                 if !page.hasMore { break }
@@ -748,6 +771,7 @@ final class BackupCoordinator {
             for id in ids {
                 if let operation = try await store.operation(id),
                    operation.bindingID == context.binding.id, operation.backup == .retained {
+                    try await store.finishVerifiedUploads(id)
                     try await store.releaseOriginalSpools(id)
                 }
             }
@@ -766,7 +790,7 @@ final class BackupCoordinator {
         }
     }
 
-    func runOpportunity() async throws {
+    func runOpportunity(continuous: Bool = false, keepWaiting: @MainActor () -> Bool = { true }) async throws {
         guard !retired, !suspended else { throw CancellationError() }
         let id = UUID()
         opportunityIDs.insert(id)
@@ -786,6 +810,18 @@ final class BackupCoordinator {
                     let work = active.values.map(\.task)
                     if work.isEmpty {
                         if driver != nil { continue }
+                        guard !schedulingPaused, let context else { break }
+                        if continuous,
+                           let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow()) {
+                            try await Task.sleep(for: .seconds(max(0.1, min(1, retry.timeIntervalSince(retryNow())))))
+                            continue
+                        }
+                        if continuous, keepWaiting(),
+                           try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace) {
+                            try await Task.sleep(for: .seconds(1))
+                            try await resultSync.synchronize(context)
+                            continue
+                        }
                         break
                     }
                     for task in work { await task.value }
@@ -805,5 +841,15 @@ final class BackupCoordinator {
             }
             throw error
         }
+    }
+
+    func retryDeferredNow() async throws {
+        guard let context, !retired, !suspended else { return }
+        try await store.clearDeferrals(bindingID: context.binding.id)
+        retryAttempts = [:]
+        AppLog.job.notice("backup retry requested: cleared device deferrals")
+        try await reconcile()
+        drive()
+        scheduleDiscovery()
     }
 }

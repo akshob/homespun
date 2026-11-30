@@ -195,6 +195,11 @@ struct MainTabView: View {
             model.router.pending = nil
             ItemViewerPresence.shared.close(animated: false) { open(link) }
         }
+        .onChange(of: model.router.tab) { _, requested in
+            guard let requested else { return }
+            tab = requested
+            model.router.tab = nil
+        }
         .task {
             await model.library.start { model.status?.start() }
         }
@@ -341,8 +346,8 @@ struct StatusAccessory: View {
         case .removing(let message):
             row(icon: "checkmark.shield", title: "Freeing up space", detail: message, button: nil) {}
                 .accessibilityIdentifier("remove.progress")
-        case .backingUp(let done, let total, let current, let offer):
-            backingUp(done: done, total: total, detail: current ?? "Waiting to continue", offer: offer)
+        case .backingUp(let status, let server, let offer):
+            backingUp(status: status, server: server, offer: offer)
         case .almostFull(let bytes):
             row(icon: "exclamationmark.triangle.fill", title: "This iPhone is almost full",
                 detail: "Free up \(LibraryController.bytes(bytes)) here", button: "Free Up") { open(.freeUp(nil)) }
@@ -367,23 +372,24 @@ struct StatusAccessory: View {
         }
     }
 
-    private func backingUp(done: Int, total: Int, detail: String, offer: AccessoryLadder.Offer?) -> some View {
+    private func backingUp(status: BackupStatus, server: String, offer: AccessoryLadder.Offer?) -> some View {
         HStack(spacing: 10) {
             Button { open(.activity) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.up.circle").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(total > 0 ? "Backing up \(min(done + 1, total)) of \(total)" : "Preparing backup")
+                        Text(BackupStatusWords.title(status, server: server))
                             .font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(detail).font(.caption).foregroundStyle(Theme.secondaryLabel).lineLimit(1)
+                        Text(BackupStatusWords.detail(status, server: server)).font(.caption).foregroundStyle(Theme.secondaryLabel).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("job.progress")
+            .accessibilityIdentifier(status.phase == .done ? "job.done" : "job.progress")
+            .accessibilityValue("\(status.counts.originalsSafe) of \(status.counts.total)")
             .accessibilityHint("Shows detailed backup progress in Activity.")
             if let offer {
                 Button("Free Up") {

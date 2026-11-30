@@ -82,10 +82,11 @@ struct ServerTab: View {
                     ServerUpdateNotice(controller: model.library)
                 }
             }
-            if let problem = model.job.queueProblem, !settings.needsBackupUpdate {
+            if model.job.status.isActive {
                 Section {
-                    InlineNotice(tone: .warning, title: "Backup queue needs attention", message: problem)
-                        .accessibilityIdentifier("server.queueProblem")
+                    ActivityRow(symbol: "arrow.up.circle", title: BackupStatusWords.title(model.job.status, server: server.name),
+                                detail: BackupStatusWords.detail(model.job.status, server: server.name))
+                        .accessibilityIdentifier("server.backupStatus")
                 }
             }
             if let problem = settings.connectionProblem {

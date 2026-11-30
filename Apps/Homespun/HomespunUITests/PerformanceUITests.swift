@@ -34,7 +34,7 @@ final class PerformanceUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips", "YES", "-perfMonitor", "YES",
                                 "-session.foreground", "NO"] + extra
-        app.launch()
+        app.launchForTesting()
         XCTAssertTrue(app.gridItems().firstMatch.waitForExistence(timeout: 60), "the grid didn't show")
         XCTAssertTrue(monitorElement.waitForExistence(timeout: 10), "no performance monitor")
     }

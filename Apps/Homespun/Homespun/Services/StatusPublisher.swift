@@ -189,7 +189,11 @@ final class StatusPublisher {
                       lastBackup: run.map { ($0.end, Self.backedUp(in: $0)) }, historyLoaded: history.loaded,
                       serverName: settings.serverURL == nil ? nil : settings.server?.name, status: settings.serverStatus,
                       checkedAt: settings.serverCheckedAt, automatic: automatic.enabled, lastRun: automatic.state.lastRun,
-                      isDemo: demo != nil, needsBackupUpdate: settings.needsBackupUpdate)
+                      isDemo: demo != nil, needsBackupUpdate: settings.needsBackupUpdate,
+                      backupProgress: library.job.status.isActive ? .init(phase: library.job.status.phase.rawValue,
+                          safe: library.job.status.counts.originalsSafe, total: library.job.status.counts.total,
+                          copiesSaved: library.job.status.counts.copiesSaved,
+                          title: BackupStatusWords.title(library.job.status, server: library.serverName)) : nil)
     }
 
     struct Inputs: Sendable {
@@ -205,10 +209,11 @@ final class StatusPublisher {
         var lastRun: Date?
         var isDemo = false
         var needsBackupUpdate = false
+        var backupProgress: StatusSnapshot.BackupProgress? = nil
     }
 
     private func schedule() {
-        pending?.cancel()
+        guard pending == nil else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
@@ -243,7 +248,7 @@ final class StatusPublisher {
         return StatusSnapshot(unlocked: inputs.unlocked, ready: ready,
                               lastBackup: inputs.lastBackup.map { .init(date: $0.date, count: $0.count) }, server: server,
                               automatic: .init(enabled: inputs.automatic, lastRun: inputs.lastRun), updatedAt: now,
-                              demo: inputs.isDemo ? true : nil)
+                              demo: inputs.isDemo ? true : nil, backupProgress: inputs.backupProgress)
     }
 
     private func publish() async {

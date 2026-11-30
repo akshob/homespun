@@ -6,7 +6,7 @@ final class LibraryUITests: XCTestCase {
     @MainActor func testSelectAllMarksEveryCell() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
-        app.launch()
+        app.launchForTesting()
         let cells = app.gridItems()
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 20), "no photos in the Library")
         app.buttons["select.start"].tap()
@@ -46,7 +46,7 @@ final class LibraryUITests: XCTestCase {
     @MainActor func testFilterThenGridSizeThenAllKeepsRunning() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
-        app.launch()
+        app.launchForTesting()
         XCTAssertTrue(app.gridItems().firstMatch.waitForExistence(timeout: 20), "no photos in the Library")
         for (filter, size) in [("Live Photos", "Small"), ("Videos", "Large"), ("Live Photos", "Medium")] {
             app.choose("grid.filter", filter)
