@@ -8,5 +8,5 @@ final class AppRouter {
     var pending: AppLink?
     /// A page of the Server tab to open when it appears (Automatic Mode, Premium).
     var serverRoute: ServerTab.Route?
-    var tab: MainView.TabID?
+    var tab: MainTabView.TabID?
 }

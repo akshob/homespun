@@ -823,16 +823,6 @@ final class BackupCoordinator {
                     guard let self, self.opportunityIDs.contains(id) else { return }
                     self.suspend()
                 }
-
-                func retryDeferredNow() async throws {
-                    guard let context, !retired, !suspended else { return }
-                    try await store.clearDeferrals(bindingID: context.binding.id)
-                    retryAttempts = [:]
-                    AppLog.job.notice("backup retry requested: cleared device deferrals")
-                    try await reconcile()
-                    drive()
-                    scheduleDiscovery()
-                }
             }
             try Task.checkCancellation()
         } catch {
@@ -843,5 +833,15 @@ final class BackupCoordinator {
             }
             throw error
         }
+    }
+
+    func retryDeferredNow() async throws {
+        guard let context, !retired, !suspended else { return }
+        try await store.clearDeferrals(bindingID: context.binding.id)
+        retryAttempts = [:]
+        AppLog.job.notice("backup retry requested: cleared device deferrals")
+        try await reconcile()
+        drive()
+        scheduleDiscovery()
     }
 }
