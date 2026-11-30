@@ -186,7 +186,9 @@ final class PerformanceUITests: XCTestCase {
         }
         XCTAssertEqual(selected, 60)
         XCTAssertTrue(app.hasScreen("60 Selected", timeout: 5))
-        sleep(2)
+        print("PERF backup selection ready")
+        // Let diagnostic profilers attach before the measured admission and frame windows.
+        sleep(5)
         let before = monitor()
         tapBarButton("compact.selected")
         let progress = app.descendants(matching: .any)["job.progress"].firstMatch

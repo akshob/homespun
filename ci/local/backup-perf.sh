@@ -191,14 +191,16 @@ trace_test() {
 if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     print "PERF diagnostic trace: excluded from A/B medians" >> "$RESULT/budgets.log"
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test11BackUp* ]]; then
-        trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "compact.selected"' 40 & TRACEWATCH=$!
+        if grep -q 'func test11BackUpSixtyItemsWhileGridIsStill' "$ROOT/Apps/Homespun/HomespunUITests/PerformanceUITests.swift"; then
+            trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'PERF backup selection ready' 40 & TRACEWATCH=$!
+        else
+            trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "select.start"' 60 & TRACEWATCH=$!
+        fi
     fi
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
         trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
     fi
-    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test01LaunchToGrid ]]; then
-        trace_test launch test01LaunchToGrid 'Launch photos.homespun.app' 20 & LAUNCHWATCH=$!
-    fi
+    trace_test launch "${HOMESPUN_PERF_TEST:-test01LaunchToGrid}" 'Launch photos.homespun.app' 20 & LAUNCHWATCH=$!
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
