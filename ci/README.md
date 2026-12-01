@@ -176,8 +176,9 @@ in-app, including the landing layout, under Apple's stricter ≤ 10 ms/s and zer
 disposable clone of the synthetic library. Steady state starts after both 750 ms and the first
 working item; it retains the ≤ 5 ms/s, zero > 50 ms, `GridApply` p95 ≤ 2 ms,
 at most one `BuildState` per finished item and zero grid-reload budgets. The separate
-`backup.start` transition must also have zero frames over 50 ms. The runner sleeps 25 seconds
-before its first completion query. UIKit accessibility getters flag overlapping snapshots:
+`backup.start` transition must also have zero frames over 50 ms. The runner sleeps 90 seconds
+before its first completion query, including occasional server/Photos delays.
+UIKit accessibility getters flag overlapping snapshots:
 their frames/time are reported separately, never counted as product hitches; paging and
 autopaging require zero, backup permits at most one (including its start). Named windows
 accumulate across segments. The last 32 hitch intervals and Instruments signposts support

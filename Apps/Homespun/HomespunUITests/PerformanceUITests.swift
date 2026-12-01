@@ -200,7 +200,9 @@ final class PerformanceUITests: XCTestCase {
         let progress = app.descendants(matching: .any)["job.progress"].firstMatch
         let deadline = Date().addingTimeInterval(600)
         var after = before
-        sleep(25)
+        // Server/Photos completion can occasionally take a minute. Waiting here does not extend
+        // the app's active frame window, and avoids snapshot polling during that work.
+        sleep(90)
         repeat {
             after = monitor()
             if (after["job.finished"] ?? 0) - (before["job.finished"] ?? 0) >= 60 { break }
