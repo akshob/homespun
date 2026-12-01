@@ -225,6 +225,9 @@ leaving the Library, so foregrounding or changing tabs cannot hide an inset jump
 Demo cancellation checks use Debug-only `-holdDemoPreparation`: the first preparation stays on its
 loading page until cancelled, even if media finishes during an accessibility snapshot. A retry in
 the same process runs normally, so these checks still verify media reuse and successful entry.
+Pairing helpers also wait for the estimate to close before using the Library. On the open Duo,
+oldest-item selection reveals clipped cells and taps their centres: the native hit point for a
+cell underneath navigation chrome can land on a toolbar control instead.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS

@@ -77,7 +77,22 @@ extension XCUIApplication {
             }
             // The estimate before the first task; with nothing to back up, setup ends by itself.
             let notNow = buttons["estimate.notNow"]
-            if notNow.waitForExistence(timeout: 30) { notNow.tap() }
+            if notNow.waitForExistence(timeout: 30) {
+                notNow.tap()
+                if !notNow.waitForNonExistence(timeout: 5), notNow.exists, notNow.isHittable {
+                    XCTContext.runActivity(named: "setup dismissal tap not delivered; retrying once") { activity in
+                        let shot = XCTAttachment(screenshot: screenshot())
+                        shot.lifetime = .keepAlways
+                        activity.add(shot)
+                    }
+                    notNow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                }
+                guard notNow.waitForNonExistence(timeout: 10) else {
+                    XCTFail("the setup estimate didn't close; cannot interact with the Library behind it",
+                            file: file, line: line)
+                    return
+                }
+            }
         }
         XCTAssertTrue(isConnected(), "server not reachable", file: file, line: line)
     }
@@ -394,10 +409,41 @@ extension XCUIApplication {
         buttons["select.start"].tap()
         XCTAssertTrue(hasScreen("Select Items", timeout: 5), "Select did not enter selection mode",
                       file: file, line: line)
+        var tapBounds: CGRect?
+        if !newest {
+            let screen = windows.firstMatch.frame
+            if screen.width > 500 {
+                let top = navigationBars.allElementsBoundByIndex.map(\.frame)
+                    .filter { $0.width > screen.width / 2 && $0.intersects(screen) }
+                    .map(\.maxY).max() ?? screen.minY
+                let bounds = CGRect(x: screen.minX, y: top + 8, width: screen.width,
+                                    height: max(0, screen.maxY - top - 16))
+                tapBounds = bounds
+                // Duo reports clipped cells as hittable, but their native hit point can land on the toolbar.
+                if let clipped = candidates.allElementsBoundByIndex.first(where: {
+                    let frame = $0.frame
+                    return frame.minY < bounds.minY && frame.maxY > screen.minY && isOnScreen($0)
+                }) {
+                    let grid = collectionViews["grid"]
+                    let from = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                    let delta = min(220, max(80, bounds.minY - clipped.frame.minY + 16))
+                    from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: delta)),
+                               withVelocity: .slow, thenHoldForDuration: 0)
+                }
+            }
+        }
         // In the grid's order (oldest first).
-        let all = candidates.allElementsBoundByIndex.filter { isOnScreen($0) && $0.isHittable }
+        let all = candidates.allElementsBoundByIndex.filter {
+            isOnScreen($0) && $0.isHittable && (tapBounds?.contains($0.frame) ?? true)
+        }
         let chosen = Array(newest ? all.suffix(min(count, all.count)) : all.prefix(min(count, all.count)))
-        for item in chosen { item.tap() }
+        for item in chosen {
+            if tapBounds != nil {
+                item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                item.tap()
+            }
+        }
         XCTAssertTrue(hasScreen("\(chosen.count) Selected", timeout: 5), "selection count",
                       file: file, line: line)
         buttons["compact.selected"].tap()
