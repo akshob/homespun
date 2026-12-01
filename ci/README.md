@@ -67,7 +67,13 @@ before cloning. After the final measurement, shut down and delete that exact sou
 and remove the marker. Keep result bundles and launch/budget logs for comparisons.
 `HOMESPUN_AGENT_PERF_DD` selects owned derived data; `HOMESPUN_PERF_TEST` selects one existing
 test without changing its assertions, and `HOMESPUN_PERF_TRACE=1` captures a bounded Time
-Profiler trace of the measured simulator's exact app PID.
+Profiler traces of gesture/app-driven paging, autoscrolling and backup on the measured simulator's exact app PID. Backup admission
+waits for the profiler's recording-started notification, keeping attachment outside the frame window.
+Traced runs
+are diagnostic only, never included in A/B medians. `host-before.txt` and `host-after.txt`
+record load, CPU consumers and booted simulators. The harness waits up to ten minutes for
+no other booted simulator and one-minute load below half the CPU count
+(`HOMESPUN_PERF_MAX_LOAD` overrides that threshold), then flags an unquiet run in `budgets.log`.
 
 Keeping UI runs reliable on shared cloud machines:
 - A failing test runs once more in place (Xcode's `-retry-tests-on-failure`); one that passes then
@@ -177,10 +183,29 @@ checks incremental removals. `grid.visibleImageClears` uses the collection view'
 it must stay zero for unchanged visible pictures. The original `grid.imageClears` total is still
 reported and bounded by thumbnail requests; clearing a recycled, not-yet-displayed cell is not
 visible flicker. Configuration, thumbnail-request and root-render budgets are unchanged.
-`perf.sh` backs up twenty items against its own disposable HTTPS
-server (port 18808) and a disposable clone of the synthetic library: zero frames over 50 ms,
-hitch time ≤ 5 ms/s, `GridApply` p95 ≤ 2 ms,
-and at most one `BuildState` per finished item. These counters and timings appear in `perf.monitor`.
+Gesture paging runs twelve fixed-pace swipes without querying the app mid-animation and checks
+the final page once (≤ 25 ms/s, ≤ 4 frames over 50 ms). `-perfAutopage` also drives twelve pages
+in-app, including the landing layout, under Apple's stricter ≤ 10 ms/s and zero > 50 ms budget.
+`perf.sh` backs up sixty items against its own disposable HTTPS server (port 18808) and a
+disposable clone of the synthetic library. Steady state starts after both 750 ms and the first
+working item; it retains the ≤ 5 ms/s, zero > 50 ms, `GridApply` p95 ≤ 2 ms,
+at most one `BuildState` per finished item and zero grid-reload budgets. The separate
+`backup.start` transition must also have zero frames over 50 ms. The runner sleeps 90 seconds
+before its first completion query, including occasional server/Photos delays.
+UIKit accessibility getters flag overlapping snapshots:
+their frames/time are reported separately, never counted as product hitches; paging and
+autopaging require zero, backup permits at most one (including its start). Named windows
+accumulate across segments. The last 32 hitch intervals and Instruments signposts support
+attribution. Reporting is coalesced while measuring, with file writes off the main thread.
+These counters and timings appear in `perf.monitor`.
+The native snapshot probe is created only when the monitor is enabled; hiding a disabled
+UIKit label is insufficient to keep it out of accessibility and breaks optional UI checks.
+The local harness waits for both one- and five-minute host load to fall below half the CPU
+count, for at most 30 minutes; otherwise it stops without measuring. This prevents a just-finished
+heavy unit suite from passing the quiet-host gate on its fast-decaying one-minute load alone.
+Host records include VM counters. Diagnostic `HOMESPUN_PERF_TRACE_OPTIONS` accepts an
+`xctrace --recording-options` JSON file for waiting-thread/context-switch capture; traced runs
+remain excluded from acceptance statistics.
 
 ## The scripts (`ci/`)
 

@@ -61,22 +61,71 @@ final class PerfMonitor {
     /// Something is scrolling (a grid, a list, the item pager); frames count only then, so the
     /// test runner's own pauses (it inspects the app between gestures) don't.
     private var scrolling = 0
-    private var frameSpans: [String: (hitch: CFTimeInterval, time: CFTimeInterval, slow: Int)] = [:]
+    struct FrameTotals {
+        var frames = 0
+        var seconds = 0.0
+        var hitch = 0.0
+        var slow = 0
+        var longest = 0.0
+        var xctestFrames = 0
+        var xctestSeconds = 0.0
 
-    func framesBegan(_ name: String) {
+        mutating func add(_ interval: Double, refresh: Double, snapshot: Bool) {
+            if snapshot {
+                xctestFrames += 1
+                xctestSeconds += interval
+                return
+            }
+            frames += 1
+            seconds += interval
+            longest = max(longest, interval)
+            if interval > 0.050 { slow += 1 }
+            if interval > refresh * 1.5 { hitch += interval - refresh }
+        }
+
+        func values(_ name: String) -> [String: Double] {
+            ["\(name).frames": Double(frames), "\(name).seconds": seconds,
+             "\(name).hitchMsPerS": seconds > 0 ? hitch * 1000 / seconds : 0,
+             "\(name).slowFrames": Double(slow), "\(name).longestMs": longest * 1000,
+             "\(name).xctestFrames": Double(xctestFrames), "\(name).xctestMs": xctestSeconds * 1000]
+        }
+    }
+
+    private struct FrameSpan {
+        var started: CFTimeInterval
+        var warmUp: Double
+        var ready: Bool
+    }
+    private var frameSpans: [String: FrameSpan] = [:]
+    private var frameTotals: [String: FrameTotals] = [:]
+    private var hitchIntervals: [String: [(start: Double, length: Double, phase: String, snapshot: Bool)]] = [:]
+    var framePhase = "idle"
+    private var lastSnapshot: CFTimeInterval = 0
+    private(set) var xctestFrames = 0
+    private(set) var xctestTime = 0.0
+
+    func framesBegan(_ name: String, warmUp: Double = 0, waitsForWork: Bool = false) {
         guard enabled, frameSpans[name] == nil else { return }
         RenderProbe.resetSamples("GridApply")
-        frameSpans[name] = (hitchTime, scrollTime, slowFrames)
+        frameSpans[name] = FrameSpan(started: CACurrentMediaTime(), warmUp: warmUp, ready: !waitsForWork)
         scrollBegan()
     }
 
-    func framesEnded(_ name: String) {
-        guard let before = frameSpans.removeValue(forKey: name) else { return }
-        scrollEnded()
-        let seconds = scrollTime - before.time
-        note(["\(name).hitchMsPerS": seconds > 0 ? (hitchTime - before.hitch) * 1000 / seconds : 0,
-              "\(name).slowFrames": Double(slowFrames - before.slow), "\(name).seconds": seconds])
+    func framesReady(_ name: String) {
+        guard frameSpans[name] != nil else { return }
+        frameSpans[name]?.ready = true
     }
+
+    func framesEnded(_ name: String) {
+        guard frameSpans.removeValue(forKey: name) != nil else { return }
+        for key in [name, "\(name).start"] {
+            results.merge(frameTotals[key, default: FrameTotals()].values(key)) { $1 }
+        }
+        scrollEnded()
+        changed()
+    }
+
+    func snapshotRead() { lastSnapshot = CACurrentMediaTime() }
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private(set) var frames = 0
@@ -116,7 +165,7 @@ final class PerfMonitor {
             link.add(to: .main, forMode: .common)
             self.link = link
         }
-        last = 0
+        if scrolling == 1 { last = 0 }
     }
 
     func scrollEnded() {
@@ -137,17 +186,36 @@ final class PerfMonitor {
         let refresh = max(link.targetTimestamp - link.timestamp, 1.0 / 120)
         if last > 0 {
             let interval = now - last
-            frames += 1
-            scrollTime += interval
-            longestFrame = max(longestFrame, interval)
-            if interval > 0.050 { slowFrames += 1 }
-            if interval > refresh * 1.5 {
-                hitches += 1
-                hitchTime += interval - refresh
+            let snapshot = lastSnapshot > last
+            for (name, span) in frameSpans {
+                let ready = span.ready && (span.warmUp == 0 || last - span.started >= span.warmUp)
+                let key = ready ? name : "\(name).start"
+                frameTotals[key, default: FrameTotals()].add(interval, refresh: refresh, snapshot: snapshot)
+                if interval > refresh * 1.5 {
+                    var intervals = hitchIntervals[key, default: []]
+                    if intervals.count == 32 { intervals.removeFirst() }
+                    intervals.append((last - span.started, interval, framePhase, snapshot))
+                    hitchIntervals[key] = intervals
+                    Self.signposter.emitEvent("Hitch", "window=\(key, privacy: .public) ms=\(interval * 1000) phase=\(self.framePhase, privacy: .public) snapshot=\(snapshot)")
+                }
             }
-            if let probe = blankProbe?() {
-                blankCells += probe.blank
-                shownCells += probe.shown
+            if snapshot {
+                xctestFrames += 1
+                xctestTime += interval
+            }
+            if !snapshot || frameSpans.isEmpty {
+                frames += 1
+                scrollTime += interval
+                longestFrame = max(longestFrame, interval)
+                if interval > 0.050 { slowFrames += 1 }
+                if interval > refresh * 1.5 {
+                    hitches += 1
+                    hitchTime += interval - refresh
+                }
+                if frameSpans["backup"] == nil, let probe = blankProbe?() {
+                    blankCells += probe.blank
+                    shownCells += probe.shown
+                }
             }
         }
         last = now
@@ -196,24 +264,57 @@ final class PerfMonitor {
         changed()
     }
 
+    private static let writer = DispatchQueue(label: "photos.homespun.perf-report", qos: .utility)
+    private var publication: DispatchWorkItem?
+    private var publishedAt: CFTimeInterval = 0
+
     private func changed() {
+        let delay = 1 - (CACurrentMediaTime() - publishedAt)
+        if scrolling > 0, delay > 0 {
+            guard publication == nil else { return }
+            let work = DispatchWorkItem { MainActor.assumeIsolated {
+                self.publication = nil
+                self.publish()
+            } }
+            publication = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        } else {
+            publication?.cancel()
+            publication = nil
+            publish()
+        }
+    }
+
+    private func publish() {
+        publishedAt = CACurrentMediaTime()
         version += 1
         for observer in observers.values { observer() }
-        // Also in a file, for measuring without the UI test runner (which turns accessibility on).
-        try? Data(summary.utf8).write(to: URL.documentsDirectory.appendingPathComponent("perf-monitor.txt"))
+        let data = Data(summary.utf8)
+        Self.writer.async {
+            try? data.write(to: URL.documentsDirectory.appendingPathComponent("perf-monitor.txt"), options: .atomic)
+        }
     }
 
     /// `frames=…;hitches=…;hitchMs=…;scrollMs=…;longestMs=…;slowFrames=…;open=…;filter=…` for the tests.
     var summary: String {
         var parts = ["frames=\(frames)", "hitches=\(hitches)", String(format: "hitchMs=%.1f", hitchTime * 1000),
                      String(format: "scrollMs=%.0f", scrollTime * 1000), String(format: "longestMs=%.1f", longestFrame * 1000),
-                     "slowFrames=\(slowFrames)", "blankCells=\(blankCells)", "shownCells=\(shownCells)"]
+                     "slowFrames=\(slowFrames)", "blankCells=\(blankCells)", "shownCells=\(shownCells)",
+                     "xctestFrames=\(xctestFrames)", String(format: "xctestMs=%.1f", xctestTime * 1000)]
         for (name, value) in spans.sorted(by: { $0.key < $1.key }) {
             parts.append(String(format: "%@=%.1f", name, value))
             parts.append(String(format: "%@.max=%.1f", name, longestSpans[name] ?? value))
             parts.append("\(name).n=\(spanCounts[name] ?? 0)")
         }
         for (name, value) in results.sorted(by: { $0.key < $1.key }) { parts.append(String(format: "%@=%.1f", name, value)) }
+        for (name, intervals) in hitchIntervals.sorted(by: { $0.key < $1.key }) {
+            for (index, interval) in intervals.enumerated() {
+                parts.append(String(format: "%@.hitch%d.startMs=%.1f", name, index, interval.start * 1000))
+                parts.append(String(format: "%@.hitch%d.lengthMs=%.1f", name, index, interval.length * 1000))
+                parts.append("\(name).hitch\(index).phase=\(interval.phase)")
+                parts.append("\(name).hitch\(index).xctest=\(interval.snapshot ? 1 : 0)")
+            }
+        }
         return parts.joined(separator: ";")
     }
 
@@ -311,6 +412,20 @@ final class PerfMonitor {
         return (Date().timeIntervalSince1970 - started) * 1000
     }
 
+    func animate(seconds: Double, step: @escaping (Double) -> Void) async {
+        await withCheckedContinuation { done in
+            let start = CACurrentMediaTime()
+            let stepper = FrameStepper { now in
+                let fraction = min(1, max(0, (now - start) / seconds))
+                step(fraction)
+                guard fraction == 1 else { return true }
+                done.resume()
+                return false
+            }
+            stepper.start()
+        }
+    }
+
     /// Calls `step` with each frame's time until it returns false.
     @MainActor private final class FrameStepper: NSObject {
         private let step: (CFTimeInterval) -> Bool
@@ -343,23 +458,77 @@ final class PerfMonitor {
 
 /// The monitor's totals in a hidden label the UI tests read (only with `-perfMonitor`).
 struct PerfMonitorLabel: View {
-    @State private var text = ""
-    @State private var observer = UUID()
+    let enabled: Bool
+
+    init(enabled: Bool = PerfMonitor.shared.enabled) { self.enabled = enabled }
 
     var body: some View {
+        if enabled { PerfMonitorSnapshotLabel() }
+    }
+}
+
+private struct PerfMonitorSnapshotLabel: UIViewRepresentable {
+    final class Coordinator {
+        let observer = UUID()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> SnapshotLabel {
+        let label = SnapshotLabel()
+        label.isUserInteractionEnabled = false
+        label.font = .systemFont(ofSize: 1)
+        label.alpha = 0.01
+        label.isAccessibilityElement = true
+        label.accessibilityIdentifier = "perf.monitor"
+        label.report(PerfMonitor.shared.summary)
         if PerfMonitor.shared.enabled {
-            Text(text)
-                .font(.system(size: 1))
-                .opacity(0.01)
-                .frame(width: 1, height: 1)
-                .accessibilityIdentifier("perf.monitor")
-                .accessibilityLabel(text)
-                .allowsHitTesting(false)
-                .onAppear {
-                    text = PerfMonitor.shared.summary
-                    PerfMonitor.shared.observers[observer] = { text = PerfMonitor.shared.summary }
-                }
-                .onDisappear { PerfMonitor.shared.observers.removeValue(forKey: observer) }
+            PerfMonitor.shared.observers[context.coordinator.observer] = { [weak label] in
+                label?.report(PerfMonitor.shared.summary)
+            }
+        }
+        return label
+    }
+
+    func updateUIView(_ label: SnapshotLabel, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SnapshotLabel, context: Context) -> CGSize? {
+        CGSize(width: 1, height: 1)
+    }
+
+    static func dismantleUIView(_ label: SnapshotLabel, coordinator: Coordinator) {
+        PerfMonitor.shared.observers.removeValue(forKey: coordinator.observer)
+    }
+
+    final class SnapshotLabel: UILabel {
+        private var reporting = false
+
+        func report(_ text: String) {
+            reporting = true
+            accessibilityLabel = text
+            reporting = false
+        }
+
+        private func queried() {
+            if !reporting { PerfMonitor.shared.snapshotRead() }
+        }
+
+        override var intrinsicContentSize: CGSize { CGSize(width: 1, height: 1) }
+        override var accessibilityIdentifier: String? {
+            get { queried(); return super.accessibilityIdentifier }
+            set { super.accessibilityIdentifier = newValue }
+        }
+        override var accessibilityLabel: String? {
+            get { queried(); return super.accessibilityLabel }
+            set { super.accessibilityLabel = newValue }
+        }
+        override var accessibilityFrame: CGRect {
+            get { queried(); return super.accessibilityFrame }
+            set { super.accessibilityFrame = newValue }
+        }
+        override var isAccessibilityElement: Bool {
+            get { queried(); return super.isAccessibilityElement }
+            set { super.isAccessibilityElement = newValue }
         }
     }
 }

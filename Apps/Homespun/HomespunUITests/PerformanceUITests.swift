@@ -80,6 +80,7 @@ final class PerformanceUITests: XCTestCase {
         let scrollMs = (after["scrollMs"] ?? 0) - (before["scrollMs"] ?? 0)
         let ratio = scrollMs > 0 ? hitchMs / (scrollMs / 1000) : 0
         let slow = (after["slowFrames"] ?? 0) - (before["slowFrames"] ?? 0)
+        let snapshots = (after["xctestFrames"] ?? 0) - (before["xctestFrames"] ?? 0)
         // Grid cells on screen still without their picture, over the frames counted.
         let shown = (after["shownCells"] ?? 0) - (before["shownCells"] ?? 0)
         let blank = shown > 0 ? ((after["blankCells"] ?? 0) - (before["blankCells"] ?? 0)) * 100 / shown : 0
@@ -88,6 +89,10 @@ final class PerformanceUITests: XCTestCase {
         XCTAssertGreaterThan(frames, 30, "\(what): nothing scrolled", file: file, line: line)
         XCTAssertLessThanOrEqual(ratio, hitchBudget, "\(what): \(ratio) ms of hitches per second", file: file, line: line)
         XCTAssertLessThanOrEqual(slow, Self.gestureSlowFrameBudget, "\(what): \(slow) frames over 50 ms", file: file, line: line)
+        if what == "paging items" {
+            print("PERF paging snapshots: \(snapshots); hitches: \(after.filter { $0.key.hasPrefix("paging.hitch") })")
+            XCTAssertEqual(snapshots, 0, "XCTest queried the app during paging", file: file, line: line)
+        }
     }
 
     // MARK: Controls
@@ -153,7 +158,7 @@ final class PerformanceUITests: XCTestCase {
     // MARK: Tests
 
     /// The same budget with the grid still: per-item imports must not reload 35,000 thumbnails.
-    @MainActor func test11BackUpTwentyItemsWhileGridIsStill() throws {
+    @MainActor func test11BackUpSixtyItemsWhileGridIsStill() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let address = environment["HOMESPUN_SERVER"], let code = environment["HOMESPUN_PAIRING_CODE"] else {
             throw XCTSkip("Needs perf.sh's isolated server.")
@@ -168,31 +173,57 @@ final class PerformanceUITests: XCTestCase {
         sleep(2)
         tapBarButton("select.start")
         let screen = app.windows.firstMatch.frame
-        let items = app.gridItems("Not backed up").allElementsBoundByIndex.filter {
-            $0.isHittable && $0.frame.midY > screen.minY + 120 && $0.frame.midY < screen.maxY - 180
-        }.suffix(20)
-        XCTAssertEqual(items.count, 20)
-        for item in items { item.tap() }
-        XCTAssertTrue(app.hasScreen("20 Selected", timeout: 5))
+        var selected = 0
+        for _ in 0..<5 {
+            let items = app.gridItems("Not backed up").allElementsBoundByIndex.filter {
+                !$0.isSelected && $0.isHittable
+                    && $0.frame.midY > screen.minY + 120 && $0.frame.midY < screen.maxY - 180
+            }.suffix(60 - selected)
+            for item in items { item.tap(); selected += 1 }
+            if selected == 60 { break }
+            flick(area(grid), up: true, distance: 0.5)
+            sleep(1)
+        }
+        XCTAssertEqual(selected, 60)
+        XCTAssertTrue(app.hasScreen("60 Selected", timeout: 5))
+        print("PERF backup selection ready")
+        if let file = environment["HOMESPUN_PERF_TRACE_READY_FILE"], !file.isEmpty {
+            let deadline = Date().addingTimeInterval(90)
+            while !FileManager.default.fileExists(atPath: file), Date() < deadline { usleep(100_000) }
+            guard FileManager.default.fileExists(atPath: file) else {
+                return XCTFail("The diagnostic profiler did not start; no backup window was measured.")
+            }
+        }
         sleep(2)
         let before = monitor()
         tapBarButton("compact.selected")
         let progress = app.descendants(matching: .any)["job.progress"].firstMatch
         let deadline = Date().addingTimeInterval(600)
         var after = before
+        // Server/Photos completion can occasionally take a minute. Waiting here does not extend
+        // the app's active frame window, and avoids snapshot polling during that work.
+        sleep(90)
         repeat {
-            sleep(5)
             after = monitor()
-        } while (after["job.finished"] ?? 0) - (before["job.finished"] ?? 0) < 20 && Date() < deadline
+            if (after["job.finished"] ?? 0) - (before["job.finished"] ?? 0) >= 60 { break }
+            sleep(5)
+        } while Date() < deadline
         sleep(2)
         after = monitor()
         XCTAssertFalse(progress.exists, "local work still running after item completion")
         func delta(_ key: String) -> Double { (after[key] ?? 0) - (before[key] ?? 0) }
         let n = delta("job.finished")
         print("PERF backup: \(after)")
-        XCTAssertEqual(n, 20)
+        print("PERF backup hitches: \(monitorElement.label.split(separator: ";").filter { $0.contains(".hitch") })")
+        XCTAssertEqual(n, 60)
+        XCTAssertGreaterThan(after["backup.frames"] ?? 0, 30)
+        XCTAssertGreaterThan(after["backup.seconds"] ?? 0, 0)
         XCTAssertEqual(after["backup.slowFrames"] ?? .infinity, 0)
         XCTAssertLessThanOrEqual(after["backup.hitchMsPerS"] ?? .infinity, 5)
+        XCTAssertEqual(after["backup.start.slowFrames"] ?? .infinity, 0)
+        XCTAssertLessThanOrEqual((after["backup.xctestFrames"] ?? .infinity)
+                                + (after["backup.start.xctestFrames"] ?? .infinity), 1,
+                                "XCTest snapshots overlapped the backup; inspect the reported intervals")
         XCTAssertLessThanOrEqual(after["GridApply.p95"] ?? .infinity, 2)
         XCTAssertLessThanOrEqual(delta("library.buildState"), n)
         XCTAssertEqual(delta("grid.reloads"), 0)
@@ -240,19 +271,36 @@ final class PerformanceUITests: XCTestCase {
             let budget: Double = attempt == 0 ? Self.firstTimeBudget : 250
             XCTAssertLessThan(ms ?? .infinity, budget, "opening an item took \(ms ?? -1) ms")
             if attempt == 0 {
-                let pager = area(app.descendants(matching: .any)["item.viewer"])
+                let viewer = app.descendants(matching: .any)["item.viewer"]
+                let pager = area(viewer)
+                let position = (viewer.value as? String ?? "").split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                guard position.count == 2, position[0] > 12 else { return XCTFail("not enough older pages") }
                 checkSmooth("paging items") {
                     for _ in 0..<12 {
-                        app.pageItem(older: true) {
-                            pager.point(0.15, 0.5).press(forDuration: 0.01, thenDragTo: pager.point(0.9, 0.5), withVelocity: .fast,
-                                                       thenHoldForDuration: 0)
-                        }
+                        pager.point(0.15, 0.5).press(forDuration: 0.01, thenDragTo: pager.point(0.9, 0.5), withVelocity: .fast,
+                                                   thenHoldForDuration: 0)
+                        usleep(900_000)
                     }
                 }
+                XCTAssertEqual(viewer.value as? String, "Item \(position[0] - 12) of \(position[1])")
             }
             app.goBack()
             XCTAssertTrue(grid.waitForExistence(timeout: 5))
         }
+    }
+
+    @MainActor func test13AutopageItems() throws {
+        try launch(["-perfAutopage"])
+        guard let item = middleItems().first else { return XCTFail("no items to open") }
+        item.tap()
+        sleep(20)
+        let values = monitor()
+        print("PERF autopage: \(values.filter { $0.key.hasPrefix("autopage") })")
+        XCTAssertEqual(values["autopage"], 1)
+        XCTAssertGreaterThan(values["autopage.frames"] ?? 0, 120)
+        XCTAssertLessThanOrEqual(values["autopage.hitchMsPerS"] ?? .infinity, Self.hitchBudget)
+        XCTAssertEqual(values["autopage.slowFrames"] ?? .infinity, Self.slowFrameBudget)
+        XCTAssertEqual(values["autopage.xctestFrames"] ?? .infinity, 0)
     }
 
     @MainActor func test04SwitchFilters() throws {

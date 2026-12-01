@@ -161,7 +161,7 @@ struct MainTabView: View {
             }
             .accessibilityIdentifier("tab.activity")
             Tab("Server", systemImage: "server.rack", value: TabID.server) {
-                ServerTab(model: model)
+                ServerTab(model: model, isVisible: tab == .server)
                     .modifier(StatusAccessoryScrollInset())
                     .onAppear { PerfMonitor.shared.endAfterFrame("tab") }
             }

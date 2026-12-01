@@ -178,7 +178,8 @@ final class BackupCoordinator {
             throw BackupStageFailure.blocked("Update the Immich add-on for negotiated full-resource verification. No unverified external original is ready to free up.")
         }
         let projection = try await store.ledgerProjection(namespace: namespace)
-        let present = photos.existing(projection.entries.values.map(\.compactIdentifier), includeHidden: true)
+        let photos = photos, compacts = projection.entries.values.map(\.compactIdentifier)
+        let present = await PhotoKitReads.run { photos.existing(compacts, includeHidden: true) }
         for id in ids {
             if present.contains(id) {
                 throw BackupStageFailure.blocked("This is an existing compact copy. Use Find Compact Copies to revalidate its original; it must not be uploaded as a new original.")
@@ -411,9 +412,11 @@ final class BackupCoordinator {
 
     private func prepare(_ operation: BackupStore.Operation, lease: BackupStore.Lease,
                          context: BackupBindingContext, workspace: BackupWorkspace) async throws {
+        let photos = photos
         let candidateKey = "prepared-candidate:" + operation.id.uuidString
         if let candidate = try await store.metadata(candidateKey, as: PreparedCandidate.self) {
-            guard try photos.sourceGeneration(operation.itemID) == candidate.metadata.generation else {
+            let generation = try await PhotoKitReads.runThrowing { try photos.sourceGeneration(operation.itemID) }
+            guard generation == candidate.metadata.generation else {
                 throw BackupStageFailure.sourceChanged("The previously staged original changed in Photos. Its working files are preserved; select the current item again.")
             }
             for resource in candidate.resources {
@@ -427,7 +430,9 @@ final class BackupCoordinator {
                 resources: candidate.resources, captureDate: candidate.metadata.creationDate, metadata: BackupStore.encode(candidate.metadata))
             return
         }
-        let bytes = try photos.preparationBytes(operation.itemID, mode: context.binding.mode)
+        let bytes = try await PhotoKitReads.runThrowing {
+            try photos.preparationBytes(operation.itemID, mode: context.binding.mode)
+        }
         let permit = try await workspace.prepare(operation, bytes: bytes)
         do {
             let prepared = try await photos.prepareBackup(operation.itemID, mode: context.binding.mode,

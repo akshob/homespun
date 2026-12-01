@@ -1,4 +1,5 @@
 #!/bin/zsh
+# SPDX-License-Identifier: Apache-2.0
 # Performance: unit budgets (Profile build), the UI budgets on the 35,000-photo iPhone Duo simulator
 # (setup-perf-sim.sh makes it once), launch time, and a library of 3,000 items opening and paging.
 set -u
@@ -57,9 +58,10 @@ for pose in close open; do
     rm -rf $RESULTS/perf-ui-$pose.xcresult
     # On the open Duo XCTest's gestures don't reach the app: only what the app drives itself counts there.
     TESTS=(-only-testing:HomespunUITests/PerformanceUITests
-      -skip-testing:HomespunUITests/PerformanceUITests/test11BackUpTwentyItemsWhileGridIsStill)
+      -skip-testing:HomespunUITests/PerformanceUITests/test11BackUpSixtyItemsWhileGridIsStill)
     [[ $pose == open ]] && TESTS=(-only-testing:HomespunUITests/PerformanceUITests/test01LaunchToGrid
-      -only-testing:HomespunUITests/PerformanceUITests/test06SwitchTabs -only-testing:HomespunUITests/PerformanceUITests/test10AutoscrollTheLibrary)
+      -only-testing:HomespunUITests/PerformanceUITests/test06SwitchTabs -only-testing:HomespunUITests/PerformanceUITests/test10AutoscrollTheLibrary
+      -only-testing:HomespunUITests/PerformanceUITests/test13AutopageItems)
     TEST_RUNNER_HOMESPUN_PERF=1 SIM=$PERF_SIM DD=$PERF_DD XCTESTRUN=$PERF_RUN \
       test_without_building $RESULTS/perf-ui-$pose.xcresult $TESTS 2>&1 \
       | tee $RESULTS/perf-ui-$pose.log | filter
@@ -79,7 +81,7 @@ xcrun simctl privacy $BACKUP_SIM grant photos photos.homespun.app
 rm -rf $RESULTS/perf-backup.xcresult
 TEST_RUNNER_HOMESPUN_PERF=1 SIM=$BACKUP_SIM DD=$PERF_DD XCTESTRUN=$PERF_RUN \
   test_without_building $RESULTS/perf-backup.xcresult \
-  -only-testing:HomespunUITests/PerformanceUITests/test11BackUpTwentyItemsWhileGridIsStill 2>&1 \
+  -only-testing:HomespunUITests/PerformanceUITests/test11BackUpSixtyItemsWhileGridIsStill 2>&1 \
   | tee $RESULTS/perf-backup.log | filter
 (( ${pipestatus[1]} == 0 )) || failed+=backup
 grep -Eq 'Needs perf.sh|Run with ci/perf.sh' $RESULTS/perf-backup.log && failed+=backup-environment

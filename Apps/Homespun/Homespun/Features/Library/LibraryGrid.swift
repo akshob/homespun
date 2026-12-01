@@ -133,10 +133,65 @@ struct LibraryState: Equatable, Sendable {
         }
     }
 
-    private(set) var cells: [Cell] = []
+    /// Snapshots share storage; changing a badge copies one small page, not the whole library.
+    struct Cells: RandomAccessCollection, MutableCollection, Equatable, Sendable {
+        private var pages: [[Cell]]
+        private(set) var count: Int
+        var startIndex: Int { 0 }
+        var endIndex: Int { count }
+
+        init(_ cells: [Cell] = []) {
+            count = cells.count
+            pages = stride(from: 0, to: cells.count, by: 256).map {
+                Array(cells[$0..<Swift.min($0 + 256, cells.count)])
+            }
+        }
+
+        init(reservingCapacity capacity: Int) {
+            count = 0
+            pages = []
+            pages.reserveCapacity((capacity + 255) / 256)
+        }
+
+        mutating func append(_ cell: Cell) {
+            if count.isMultiple(of: 256) {
+                var page: [Cell] = []
+                page.reserveCapacity(256)
+                pages.append(page)
+            }
+            pages[pages.count - 1].append(cell)
+            count += 1
+        }
+
+        func index(after index: Int) -> Int { index + 1 }
+        func index(before index: Int) -> Int { index - 1 }
+
+        subscript(position: Int) -> Cell {
+            get { pages[position / 256][position % 256] }
+            set { pages[position / 256][position % 256] = newValue }
+        }
+
+        func changedIndices(from previous: Self) -> [Int]? {
+            guard count == previous.count else { return nil }
+            var changed: [Int] = []
+            for page in pages.indices {
+                let shared = pages[page].withUnsafeBufferPointer { current in
+                    previous.pages[page].withUnsafeBufferPointer { current.baseAddress == $0.baseAddress }
+                }
+                if shared { continue }
+                for index in pages[page].indices where pages[page][index] != previous.pages[page][index] {
+                    changed.append(page * 256 + index)
+                }
+            }
+            return changed
+        }
+    }
+
+    private(set) var cells = Cells()
     /// Where each cell is, so a grid cell finds its current state by id.
     private(set) var positions: [String: Int] = [:]
     private var counts: [Filter: Int] = [:]
+    private(set) var hasCheckingLegacy = false
     /// Items backed up without a compact copy yet, with when it's due (kept for job updates).
     private var backedUp: [String: Date?] = [:]
     private var compactInProgress = Set<String>()
@@ -144,7 +199,7 @@ struct LibraryState: Equatable, Sendable {
     private(set) var version = 0
 
     init(cells: [Cell] = []) {
-        self.cells = cells
+        self.cells = Cells(cells)
         reindex()
     }
 
@@ -153,14 +208,21 @@ struct LibraryState: Equatable, Sendable {
     private mutating func reindex() {
         var positions: [String: Int] = [:]
         positions.reserveCapacity(cells.count)
-        var counts: [Filter: Int] = [:]
+        var notBackedUp = 0, readyToFree = 0, atHome = 0, needsAttention = 0, copyLater = 0
+        var checkingLegacy = false
         for (index, cell) in cells.enumerated() {
             if positions[cell.id] == nil { positions[cell.id] = index }
-            for filter in Filter.allCases where filter != .all && cell.matches(filter) { counts[filter, default: 0] += 1 }
+            if cell.isNotBackedUp, cell.badge != .failed { notBackedUp += 1 }
+            if cell.canFree { readyToFree += 1 }
+            if cell.badge == .backedUp { atHome += 1 }
+            if cell.badge == .failed || cell.badge == .recovery && !cell.checkingLegacy { needsAttention += 1 }
+            if cell.badge == .copyLater { copyLater += 1 }
+            checkingLegacy = checkingLegacy || cell.checkingLegacy
         }
-        counts[.all] = cells.count
         self.positions = positions
-        self.counts = counts
+        counts = [.all: cells.count, .notBackedUp: notBackedUp, .readyToFree: readyToFree,
+                  .atHome: atHome, .needsAttention: needsAttention, .copyLater: copyLater]
+        hasCheckingLegacy = checkingLegacy
     }
 
     static func == (lhs: LibraryState, rhs: LibraryState) -> Bool { lhs.cells == rhs.cells }
@@ -188,8 +250,7 @@ struct LibraryState: Equatable, Sendable {
             records[entry.compactIdentifier] = entry
             hidden.insert(original)
         }
-        var cells: [Cell] = []
-        cells.reserveCapacity(library.count)
+        var cells = Cells(reservingCapacity: library.count)
         for id in library where !hidden.contains(id) {
             // Keep the original in place while this process verifies its newly created copy.
             if pendingImports.contains(id), originalOf[id] == nil { continue }
@@ -282,7 +343,7 @@ struct LibraryState: Equatable, Sendable {
     }
 
     func cells(_ filter: Filter) -> [Cell] {
-        filter == .all ? cells : cells.filter { $0.matches(filter) }
+        filter == .all ? Array(cells) : cells.filter { $0.matches(filter) }
     }
 
     func count(_ filter: Filter) -> Int { counts[filter] ?? 0 }
@@ -1040,20 +1101,21 @@ struct GridData: Sendable {
         var open: Int
     }
 
-    var cells: [LibraryState.Cell] = []
+    var cells = LibraryState.Cells()
     var sections: [Section] = []
     var ids: [String] = []
     /// Where each cell is in `cells` (drag-to-select).
     var positions: [String: Int] = [:]
     /// What Select All selects: everything that can be backed up or freed.
     var selectable: Set<String> = []
+    var restoringSelection = false
     var stateVersion = -1
 
     init() {}
 
     init(state: LibraryState, filter: LibraryState.Filter, media: Set<String>?, months: [String: Int]) {
-        var cells = filter == .all ? state.cells : state.cells.filter { $0.matches(filter) }
-        if let media { cells = cells.filter { media.contains($0.id) } }
+        var cells = filter == .all ? state.cells : LibraryState.Cells(state.cells.filter { $0.matches(filter) })
+        if let media { cells = LibraryState.Cells(cells.filter { media.contains($0.id) }) }
         var sections: [Section] = []
         var positions: [String: Int] = [:]
         positions.reserveCapacity(cells.count)
@@ -1087,6 +1149,7 @@ struct GridData: Sendable {
         self.ids = ids
         self.positions = positions
         self.selectable = selectable
+        restoringSelection = filter == .atHome
         stateVersion = state.version
     }
 }

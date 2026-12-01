@@ -12,14 +12,59 @@ RESULT=$BASE/results/perf-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$RESULT" "$DD"
 cd "$ROOT/Apps/Homespun"
 SIM=""; SERVER=""; OWNS_DATA=0
-TRACEWATCH=""; TRACEPID=""
+TRACEWATCH=""; PAGINGWATCH=""; SCROLLWATCH=""; AUTOPAGEWATCH=""; TRACE_READY=""
 DATA=$BASE/servers/8899
+record_host() {
+    {
+        date -u
+        sysctl -n vm.loadavg
+        top -l 1 -o cpu -n 12 -stats pid,command,cpu
+        vm_stat
+        xcrun simctl list devices booted
+    } > "$RESULT/host-$1.txt" 2>&1
+}
+quiet_host() {
+    local limit=${HOMESPUN_PERF_MAX_LOAD:-$(($(sysctl -n hw.ncpu) / 2))}
+    local started=$SECONDS
+    while true; do
+        local -a loads
+        loads=($(sysctl -n vm.loadavg | awk '{print $2, $3}'))
+        if awk -v one="$loads[1]" -v five="$loads[2]" -v limit="$limit" \
+           'BEGIN {exit !(one < limit && five < limit)}' \
+           && xcrun simctl list devices booted --json | python3 -c '
+import json,sys
+devices=json.load(sys.stdin)["devices"]
+sys.exit(any(d["state"]=="Booted" and d["udid"]!=sys.argv[1]
+             for group in devices.values() for d in group))
+' "$SIM"; then return; fi
+        if (( SECONDS - started >= 1800 )); then
+            print "PERF noisy host: load1=$loads[1], load5=$loads[2], limit=$limit; see host records" >> "$RESULT/budgets.log"
+            exit 2
+        fi
+        sleep 10
+    done
+}
 cleanup() {
     local code=$?
     trap - EXIT INT TERM HUP
     set +e
     [[ -n $TRACEWATCH ]] && kill "$TRACEWATCH" 2>/dev/null
-    [[ -f $RESULT/trace-pid.txt ]] && { TRACEPID=$(cat "$RESULT/trace-pid.txt"); kill "$TRACEPID" 2>/dev/null; }
+    [[ -n $PAGINGWATCH ]] && kill "$PAGINGWATCH" 2>/dev/null
+    [[ -n $SCROLLWATCH ]] && kill "$SCROLLWATCH" 2>/dev/null
+    [[ -n $AUTOPAGEWATCH ]] && kill "$AUTOPAGEWATCH" 2>/dev/null
+    for record in "$RESULT"/trace-*-pid.txt(N); do
+        local pid=$(cat "$record")
+        kill "$pid" 2>/dev/null
+        for attempt in {1..30}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null
+            print "stopped unresponsive owned trace PID: $pid" >> "$RESULT/cleanup.log"
+        fi
+    done
+    record_host after
     if [[ -n $SERVER ]]; then
         local -a children
         children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
@@ -55,6 +100,7 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"
 [[ $BUNDLE == photos.homespun.app || $BUNDLE == photos.homespun.app.dev ]] || exit 2
 PHOTOS=("$MEDIA"/*.JPG(N))
 (( ${#PHOTOS} == 35000 )) || { print -u2 "Expected exactly 35000 synthetic photos."; exit 2; }
+quiet_host
 TEMPLATE_FILE=$BASE/fix-perf-template.txt
 if [[ ! -f $TEMPLATE_FILE ]]; then
     SIM=$(xcrun simctl create "HS Agent Perf Source" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro \
@@ -119,29 +165,102 @@ done
 (( ready )) || exit 2
 CODE=$("$SERVER_BIN" pair --minutes 60 | sed -n 's/^Pairing code: \([A-Z0-9-]*\).*/\1/p')
 [[ -n $CODE ]] || exit 2
-if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
-    (
-        while ! grep -q "test11BackUpTwentyItemsWhileGridIsStill.*started" "$RESULT/ui.log" 2>/dev/null; do sleep 0.5; done
-        while ! grep -q 'Tap "select.start"' <(tail -n 150 "$RESULT/ui.log") 2>/dev/null; do sleep 0.1; done
+quiet_host
+record_host before
+trace_test() {
+    local name=$1 test=$2 trigger=$3 seconds=$4
+    while ! grep -q "$test.*started" "$RESULT/ui.log" 2>/dev/null; do
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.5
+    done
+    while ! awk -v test="$test" -v trigger="$trigger" '
+        $0 ~ test ".*started" { started=1 }
+        started && index($0, trigger) { found=1 }
+        END { exit !found }
+    ' "$RESULT/ui.log" 2>/dev/null; do
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.1
+    done
+    local pid=""
+    for attempt in {1..300}; do
         pid=$(ps -ax -o pid= -o command= | awk -v device="$SIM" \
             'index($0, "/Devices/" device "/") && index($0, "/Homespun.app/Homespun") {print $1}')
-        [[ $pid == <-> ]] || exit 2
-        xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit 45s \
-            --output "$RESULT/backup.trace" > "$RESULT/trace.log" 2>&1 &
-        print "$!" > "$RESULT/trace-pid.txt"
-        wait
-    ) & TRACEWATCH=$!
+        [[ $pid == <-> ]] && break
+        [[ ! -f $RESULT/test-finished ]] || return 2
+        sleep 0.1
+    done
+    [[ $pid == <-> ]] || return 2
+    local notification="photos.homespun.perf.$SIM.$name" listener=""
+    if [[ $name == backup && -n $TRACE_READY ]]; then
+        /usr/bin/notifyutil -1 "$notification" > "$RESULT/trace-started-$name.log" 2>&1 & listener=$!
+        print "$listener" > "$RESULT/trace-notify-$name-pid.txt"
+        sleep 0.1
+    fi
+    local -a options
+    options=()
+    [[ -z ${HOMESPUN_PERF_TRACE_OPTIONS:-} ]] || options=(--recording-options "$HOMESPUN_PERF_TRACE_OPTIONS")
+    xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit "${seconds}s" \
+        "${options[@]}" \
+        --notify-tracing-started "$notification" \
+        --output "$RESULT/$name.trace" > "$RESULT/trace-$name.log" 2>&1 &
+    local tracePID=$!
+    print "$tracePID" > "$RESULT/trace-$name-pid.txt"
+    if [[ -n $listener ]]; then
+        local started=$SECONDS
+        while kill -0 "$listener" 2>/dev/null; do
+            if ! kill -0 "$tracePID" 2>/dev/null || [[ -f $RESULT/test-finished ]] || (( SECONDS - started >= 90 )); then
+                kill "$listener" 2>/dev/null || true
+                wait "$listener" 2>/dev/null || true
+                rm -f "$RESULT/trace-notify-$name-pid.txt"
+                return 2
+            fi
+            sleep 0.1
+        done
+        wait "$listener"
+        rm "$RESULT/trace-notify-$name-pid.txt"
+        touch "$TRACE_READY"
+    fi
+    wait "$tracePID"
+    rm "$RESULT/trace-$name-pid.txt"
+    xcrun xctrace export --input "$RESULT/$name.trace" \
+        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' \
+        --output "$RESULT/$name-samples.xml" >> "$RESULT/trace-$name.log" 2>&1
+}
+if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
+    print "PERF diagnostic trace: excluded from A/B medians" >> "$RESULT/budgets.log"
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test11BackUp* ]]; then
+        if grep -q 'func test11BackUpSixtyItemsWhileGridIsStill' "$ROOT/Apps/Homespun/HomespunUITests/PerformanceUITests.swift"; then
+            TRACE_READY=$RESULT/trace-backup-ready
+            trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'PERF backup selection ready' 40 & TRACEWATCH=$!
+        else
+            trace_test backup 'test11BackUp.*ItemsWhileGridIsStill' 'Tap "select.start"' 60 & TRACEWATCH=$!
+        fi
+    fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
+        trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
+    fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test10AutoscrollTheLibrary ]]; then
+        trace_test autoscroll test10AutoscrollTheLibrary 'Waiting 10.0s for "perf.monitor"' 40 & SCROLLWATCH=$!
+    fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test13AutopageItems ]]; then
+        trace_test autopage test13AutopageItems 'Waiting 10.0s for "perf.monitor"' 30 & AUTOPAGEWATCH=$!
+    fi
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
 [[ -z ${HOMESPUN_PERF_TEST:-} ]] || SELECTOR+=/$HOMESPUN_PERF_TEST
 TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:8899 TEST_RUNNER_HOMESPUN_PAIRING_CODE="$CODE" \
 TEST_RUNNER_HOMESPUN_ISOLATED_LOCAL=1 TEST_RUNNER_HOMESPUN_DISCOVER_ONLY="" TEST_RUNNER_HOMESPUN_PERF=1 \
+TEST_RUNNER_HOMESPUN_PERF_TRACE_READY_FILE="$TRACE_READY" \
     xcodebuild test-without-building -xctestrun "$SPECS[1]" -destination "id=$SIM" \
     "-only-testing:$SELECTOR" -parallel-testing-enabled NO \
     -resultBundlePath "$RESULT/Performance.xcresult" > "$RESULT/ui.log" 2>&1 || code=$?
+touch "$RESULT/test-finished"
 xcrun xcresulttool get test-results summary --path "$RESULT/Performance.xcresult" > "$RESULT/summary.json"
-grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" > "$RESULT/budgets.log"
+grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" >> "$RESULT/budgets.log"
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
-[[ -n $TRACEWATCH ]] && { kill "$TRACEWATCH" 2>/dev/null || true; wait "$TRACEWATCH" 2>/dev/null || true; TRACEWATCH=""; }
+[[ -n $TRACEWATCH ]] && { wait "$TRACEWATCH" || true; TRACEWATCH=""; }
+[[ -n $PAGINGWATCH ]] && { wait "$PAGINGWATCH" || true; PAGINGWATCH=""; }
+[[ -n $SCROLLWATCH ]] && { wait "$SCROLLWATCH" || true; SCROLLWATCH=""; }
+[[ -n $AUTOPAGEWATCH ]] && { wait "$AUTOPAGEWATCH" || true; AUTOPAGEWATCH=""; }
 exit $code

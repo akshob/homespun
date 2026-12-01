@@ -73,6 +73,9 @@ final class LibraryController {
     @ObservationIgnored private var firstGridShown = false
     @ObservationIgnored private var deferredLegacyProjection: BackupStore.LedgerProjection?
     @ObservationIgnored private var firstGridRefreshStarted = false
+    @ObservationIgnored private lazy var gridJobUpdates = JobGridUpdates { [weak self] changes, compactInProgress in
+        self?.library.apply(job: changes, compactInProgress: compactInProgress)
+    }
     private(set) var legacyCheckFinished = false
     var checkingEarlierBackups: Bool { !legacyCheckFinished && settings.isPaired && !settings.isDemo }
 
@@ -117,6 +120,7 @@ final class LibraryController {
 
     func retire() {
         retired = true
+        gridJobUpdates.cancel()
         job.onPhaseChange = nil
         job.onRunFinished = nil
         job.onBindingChanged = nil
@@ -149,6 +153,7 @@ final class LibraryController {
 
     func suspendAndWait() async {
         suspended = true
+        gridJobUpdates.cancel()
         pendingRebuild?.cancel()
         finishedRefresh?.cancel()
         legacyCheckTask?.cancel()
@@ -597,12 +602,12 @@ final class LibraryController {
         }
     }
 
-    /// The job changed: the items it touched change badge at once; an item that finished (its
-    /// compact copy is in the ledger now) brings a full rebuild once things settle.
+    /// The first badge changes at once, then at most four times a second. Terminal changes flush
+    /// immediately and bring a ledger rebuild once things settle.
     func jobChanged() {
         guard !retired, !suspended else { return }
         let changes = job.takePhaseChanges()
-        library.apply(job: changes, compactInProgress: job.compactInProgress)
+        gridJobUpdates.submit(changes, compactInProgress: job.compactInProgress)
         let finished = changes.values.contains { state in
             switch state {
             case .waiting?, .working?, .processing?: false

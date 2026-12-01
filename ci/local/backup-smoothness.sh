@@ -122,7 +122,7 @@ fi
 printf '%s\n' "${PHOTOS[@]}" "${VIDEOS[@]}" > "$RESULT/media-files.txt"
 du -ch "${PHOTOS[@]}" "${VIDEOS[@]}" | tail -1 > "$RESULT/media-size.txt"
 
-SIM=$(xcrun simctl create "HS Agent $PORT" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \
+SIM=$(xcrun simctl create "HS Agent Perf Smooth $PORT" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \
     com.apple.CoreSimulator.SimRuntime.iOS-27-2)
 print -r -- "$SIM" > "$RESULT/simulator.txt"
 xcrun simctl boot "$SIM"

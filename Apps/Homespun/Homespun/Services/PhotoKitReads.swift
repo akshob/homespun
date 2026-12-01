@@ -10,4 +10,9 @@ enum PhotoKitReads {
             queue.async { continuation.resume(returning: read()) }
         }
     }
+
+    static func runThrowing<Value: Sendable>(_ read: @escaping @Sendable () throws -> Value) async throws -> Value {
+        let result = await run { Result(catching: read) }
+        return try result.get()
+    }
 }

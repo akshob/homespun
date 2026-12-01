@@ -378,6 +378,10 @@ testability) with the `HomespunPerf` scheme:
   `Documents/perf-monitor.txt`), and with `-perfAutoscroll` scrolls the grid by itself at set
   speeds: the test runner's gestures make the app walk its accessibility tree on the main thread,
   so gesture checks use Apple's "warning" line (25 ms/s) and the autoscroll the "good" one.
+  Paging uses fixed-pace swipes without accessibility polling mid-animation, plus an in-app
+  twelve-page check (`-perfAutopage`) at 10 ms/s. Backup measures a fixed sixty-item workload:
+  steady state stays within 5 ms/s, and the start transition separately allows no frame over
+  50 ms. Overlapping XCTest snapshots are reported and capped, never mistaken for app work.
 
 The scrolling budgets need a large library: fill a simulator with synthetic photos first (the
 maintainers' scripts are `perf-library.sh`, `perf-unit.sh` and `perf-ui.sh`; Instruments traces
