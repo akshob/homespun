@@ -143,7 +143,7 @@ rerun_duo_stuck_tests() {
 }
 
 process_duo_pose_request() {
-    local claimed="$POSEFILE.inflight" request token action reply outcome newline
+    local claimed="$POSEFILE.inflight" request token action reply outcome newline attempted=0
     [[ -f "$POSEFILE" ]] || return 0
     [[ ! -e "$claimed" ]] || { echo "An earlier pose request is still claimed" >&2; return 1; }
     mv "$POSEFILE" "$claimed" || return 1
@@ -173,6 +173,7 @@ process_duo_pose_request() {
         recover\ *)
             action=${action#recover }
             if take_duo_recovery recover 2; then
+                attempted=1
                 if reseat_duo_pose "$action"; then
                     rm -f "$POSEFILE.stuck"
                     outcome=ok
@@ -185,6 +186,7 @@ process_duo_pose_request() {
                 outcome=stuck
             fi;;
         landscape|portrait|laptop|folded)
+            attempted=1
             if apply_duo_pose "$action"; then
                 outcome=ok
             else
@@ -194,13 +196,14 @@ process_duo_pose_request() {
                     reseat_duo_pose "$action" && outcome=ok
                 fi
             fi;;
-        *) if pose_active && apply_duo_pose "$action"; then outcome=ok; else outcome=failed; fi;;
+        *) attempted=1; if pose_active && apply_duo_pose "$action"; then outcome=ok; else outcome=failed; fi;;
     esac
     fi
-    if [[ -f "$DUOCTL_UNKNOWN_FILE" ]]; then
+    if (( attempted )) && [[ -f "$DUOCTL_UNKNOWN_FILE" ]]; then
         # A killed sweep must leave a known closed hinge, even after the caller cancelled.
         local DUOCTL_CANCEL_FILE="" DUOCTL_DEADLINE=$(( $(date +%s) + 90 ))
         export DUOCTL_CANCEL_FILE DUOCTL_DEADLINE
+        stamp duo.sweep-finish
         if pose_call reseat 0; then
             stamp duo.sweep-finished
         else

@@ -321,11 +321,11 @@ prepare_duo_simulator
     def test_summary_shows_zero_and_nonzero_recovery_counts(self):
         timing = Path(self.folder.name) / "duo-grid-timing.tsv"
         timing.write_text("duo-grid\tsimulator.duo-warm.start\t100\n")
-        self.assertIn("| duo-grid | " + " | ".join(["0"] * 16) + " |",
+        self.assertIn("| duo-grid | " + " | ".join(["0"] * 17) + " |",
                       duo_recovery_summary(self.folder.name))
         with timing.open("a") as events:
             events.write("duo-grid\tduo.call-timeout\t101\nduo-grid\tduo.call-timeout\t102\n")
-        self.assertIn("| duo-grid | 0 | 2 | " + " | ".join(["0"] * 14) + " |",
+        self.assertIn("| duo-grid | 0 | 2 | " + " | ".join(["0"] * 15) + " |",
                       duo_recovery_summary(self.folder.name))
 
     def test_same_request_reseat_recovers_without_asking_xcode_to_retry(self):
@@ -374,10 +374,12 @@ process_duo_pose_request
         result = self.shell("process_duo_pose_request")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(Path(str(self.request) + ".stuck").exists())
+        Path(str(self.request) + ".hinge-unknown").touch()
         self.request.write_text(self.next_token + "\nlandscape")
         result = self.shell("""
 stamp() { echo "$1" >> "$TRACE"; }
 apply_duo_pose() { echo unexpected >> "$TRACE"; }
+pose_call() { echo unexpected >> "$TRACE"; }
 process_duo_pose_request
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
