@@ -75,7 +75,8 @@ Keeping UI runs reliable on shared cloud machines:
 - When the simulator can't start or reach the test runner (no test ran), it's rebooted and the run
   tried once more.
 - Duo hinge changes cross 25°, 60°, 120° and 155° separately, reading the hinge and display after
-  each step. Calls slower than three seconds trigger bounded back-off and slower sweeps.
+  each step. A delayed CoreMotion angle is polled before advancing, not used as the next sweep's
+  starting angle. Calls slower than three seconds trigger bounded back-off and slower sweeps.
   A failed pose gets one full-close/reopen re-seat (at most four per lane). If still stuck, the
   test terminates the app, requests app-off recovery (at most twice per lane), and fails that
   attempt with `Duo simulator stuck:` so Xcode's single retry starts clean. Failed recovery

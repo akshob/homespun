@@ -260,12 +260,20 @@ def sweep_hinge(udid, degrees, duration):
         CALL_LATENCY = 0
         unknown_hinge(True)
         helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
-        current = hinge_angle(udid)
-        display = find_active_display(udid)
-        print(f"duoctl: hinge readback {current}, screen="
-              f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
-        if current is None or abs(current - point) > 2:
-            raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
+        # CoreMotion can lag the HID helper's return; do not start another segment from a stale angle.
+        deadline = time.monotonic() + min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2)
+        while True:
+            check_request()
+            current = hinge_angle(udid)
+            display = find_active_display(udid)
+            print(f"duoctl: hinge readback {current}, screen="
+                  f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
+            if current is not None and abs(current - point) <= 2:
+                break
+            event("readback-retry")
+            if time.monotonic() >= deadline:
+                raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
+            time.sleep(SETTLE_SECONDS)
 
 
 def wait_for_screen(udid, degrees, timeout=None):

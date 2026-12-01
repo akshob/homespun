@@ -105,6 +105,21 @@ class DisplayTransitionTests(unittest.TestCase):
         duoctl.set_hinge("synthetic", 0)
         self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [155, 120, 60, 25, 0])
 
+    def test_delayed_coremotion_readback_is_polled_before_the_next_segment(self):
+        stale = []
+        original = self.helper
+        def delayed_helper(*args):
+            stale.append(self.angle)
+            original(*args)
+        with patch.object(duoctl, "helper", side_effect=delayed_helper), \
+             patch.object(duoctl, "hinge_angle", side_effect=lambda _: stale.pop(0) if stale else self.angle), \
+             patch.object(duoctl, "event") as event:
+            duoctl.set_hinge("synthetic", 180)
+        self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [25, 60, 120, 155, 180])
+        self.assertEqual(event.call_count, 5)
+        event.assert_called_with("readback-retry")
+        self.assertAlmostEqual(self.clock, 5 * duoctl.SETTLE_SECONDS)
+
     def test_transiently_inactive_display_is_polled(self):
         with patch.object(duoctl, "displays", side_effect=lambda _: [] if self.clock < 1 else [
                 {"active": True, "primary": False}]):
@@ -361,11 +376,11 @@ prepare_duo_simulator
     def test_summary_shows_zero_and_nonzero_recovery_counts(self):
         timing = Path(self.folder.name) / "duo-grid-timing.tsv"
         timing.write_text("duo-grid\tsimulator.duo-warm.start\t100\n")
-        self.assertIn("| duo-grid | " + " | ".join(["0"] * 17) + " |",
+        self.assertIn("| duo-grid | " + " | ".join(["0"] * 18) + " |",
                       duo_recovery_summary(self.folder.name))
         with timing.open("a") as events:
             events.write("duo-grid\tduo.call-timeout\t101\nduo-grid\tduo.call-timeout\t102\n")
-        self.assertIn("| duo-grid | 0 | 2 | " + " | ".join(["0"] * 15) + " |",
+        self.assertIn("| duo-grid | 0 | 2 | " + " | ".join(["0"] * 16) + " |",
                       duo_recovery_summary(self.folder.name))
 
     def test_same_request_reseat_recovers_without_asking_xcode_to_retry(self):
