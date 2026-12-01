@@ -262,8 +262,8 @@ cell underneath navigation chrome can land on a toolbar control instead.
 Edge-to-edge checks first scroll to a full fixture row; a sparse capture month need not fill every column.
 Demo and redraw controls are queried by identifier, not the legacy Button role: current runtimes
 can report the same menu as a modern PopUpButton. Viewer identifier queries use indexed matches
-rather than lazy first-match traversal, including paging after Compare. Assertions, gestures and
-element wait budgets are unchanged.
+rather than lazy first-match traversal, including Back navigation and paging after Compare.
+Assertions, gestures and element wait budgets are unchanged.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS

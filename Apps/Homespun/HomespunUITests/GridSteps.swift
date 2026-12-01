@@ -185,12 +185,12 @@ extension XCUIApplication {
     /// beside it, so without a Back button this does nothing (a bar's first button there is
     /// something else, such as More).
     @MainActor func goBack(from title: String? = nil) {
-        let close = descendants(matching: .any)["item.close"].firstMatch
+        let close = identified("item.close")
         if close.exists {
             return close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         // The strip's buttons on the open Duo say they can't be hit, though they can.
-        let strip = descendants(matching: .any)["BackButton"]
+        let strip = identified("BackButton")
         // Relative to the element: screen coordinates are rotated on the open Duo.
         if strip.waitForExistence(timeout: 1) {
             return strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
