@@ -405,6 +405,7 @@ final class DuoLayoutUITests: XCTestCase {
         for name in ["landscape", "portrait"] {
             pose(name, file: poses)
             app.launch()
+            XCTAssertFalse(app.buttons["job.progress"].exists, "idle backup glass is exposed to accessibility")
             checkLibrarySpan(app, pose: "launched open, \(name)")
             pose("folded", file: poses)
             XCTAssertTrue(app.wait(width: 0..<500))

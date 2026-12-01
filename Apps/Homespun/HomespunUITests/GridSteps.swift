@@ -426,6 +426,8 @@ extension XCUIApplication {
         XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 20), "the grid shows nothing to compact",
                       file: file, line: line)
         buttons["select.start"].tap()
+        XCTAssertTrue(hasScreen("Select Items", timeout: 5), "Select did not enter selection mode",
+                      file: file, line: line)
         // In the grid's order (oldest first).
         let all = candidates.allElementsBoundByIndex.filter { isOnScreen($0) && $0.isHittable }
         let chosen = Array(newest ? all.suffix(min(count, all.count)) : all.prefix(min(count, all.count)))
