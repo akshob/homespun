@@ -284,7 +284,9 @@ final class ItemViewerUITests: XCTestCase {
         XCTAssertTrue(row(app, "Compact copy in Photos").exists)
         XCTAssertTrue(row(app, "Original on ").exists)
         // Details opens at half height on phones; sizes may be below the fold.
-        XCTAssertTrue(row(app, "Original, ").waitForExistence(timeout: 10) || app.scrollTo(row(app, "Original, ")), "no sizes")
+        let sizes = app.identified("details.original.size")
+        XCTAssertTrue(sizes.waitForExistence(timeout: 10) || app.scrollTo(sizes), "no sizes")
+        XCTAssertTrue(sizes.label.hasPrefix("Original, "), sizes.label)
         attach(app, "Details")
         app.buttons["details.done"].tap()
 

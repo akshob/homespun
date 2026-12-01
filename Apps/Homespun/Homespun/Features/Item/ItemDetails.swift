@@ -247,6 +247,7 @@ struct ItemDetailsSheet: View {
     @ViewBuilder private func sizeRows(_ details: ItemDetails) -> some View {
         if backedUp {
             LabeledContent("Original", value: details.original.isEmpty ? "Unknown" : details.original.line)
+                .accessibilityIdentifier("details.original.size")
             LabeledContent("Compact copy", value: details.shown.line)
             if details.isLive, let motion = MediaFacts.change(from: details.originalMotion, to: details.shownMotion) {
                 LabeledContent("Live Photo motion", value: motion)
