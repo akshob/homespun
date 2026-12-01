@@ -23,6 +23,11 @@ extension XCUIApplication {
         launch()
     }
 
+    /// Menus can be PopUpButton in modern AX attributes but Button in legacy attributes.
+    @MainActor func identified(_ identifier: String) -> XCUIElement {
+        descendants(matching: .any).matching(identifier: identifier).element(boundBy: 0)
+    }
+
     /// Pairs with the server at `address` using a code from `homespun-server pair`, unless
     /// already paired, and waits until it's connected. Goes through setup from the Library's Set Up
     /// notice: Connect Another Way › Enter Address and Code, then Ready, and Not Now on the estimate.
