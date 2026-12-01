@@ -48,6 +48,10 @@ class DuoError(Exception):
     pass
 
 
+class DuoStuck(DuoError):
+    pass
+
+
 def event(kind):
     path = os.environ.get("DUOCTL_EVENTS")
     if path:
@@ -181,7 +185,7 @@ def active_display(udid):
     display = find_active_display(udid)
     if display is not None:
         return display
-    raise DuoError("no display is active (is the simulator still booting?)")
+    raise DuoStuck("no display is active (is the simulator still booting?)")
 
 
 def ui_size(display):
@@ -242,7 +246,7 @@ def sweep_hinge(udid, degrees, duration):
     global CALL_LATENCY
     current = hinge_angle(udid)
     if current is None:
-        raise DuoError("cannot read the hinge angle safely; re-seat required")
+        raise DuoStuck("cannot read the hinge angle safely; re-seat required")
     points = [point for point in HINGE_STEPS if min(current, degrees) < point < max(current, degrees)]
     points.sort(reverse=degrees < current)
     points.append(degrees)
@@ -261,7 +265,7 @@ def sweep_hinge(udid, degrees, duration):
         print(f"duoctl: hinge readback {current}, screen="
               f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
         if current is None or abs(current - point) > 2:
-            raise DuoError(f"hinge did not reach {point:g}°; re-seat required")
+            raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
 
 
 def wait_for_screen(udid, degrees, timeout=None):
@@ -274,22 +278,25 @@ def wait_for_screen(udid, degrees, timeout=None):
                 ("cover" if display.get("primary") else "inner") == expected):
             return
         if time.monotonic() >= deadline:
-            raise DuoError(f"the {expected} screen did not become active after setting the hinge to {degrees:g}°")
+            raise DuoStuck(f"the {expected} screen did not become active after setting the hinge to {degrees:g}°")
         time.sleep(SETTLE_SECONDS)
 
 
 def set_hinge(udid, degrees, duration=0):
     unknown = os.environ.get("DUOCTL_UNKNOWN_FILE")
     if unknown and Path(unknown).exists():
-        raise DuoError("hinge position is unknown after an interrupted sweep; re-seat required")
+        raise DuoStuck("hinge position is unknown after an interrupted sweep; re-seat required")
     current = hinge_angle(udid)
     display = find_active_display(udid)
     expected = expected_screen(degrees)
     if current is not None and abs(current - degrees) <= 1 and display is not None and (
             expected is None or ("cover" if display.get("primary") else "inner") == expected):
         return
-    sweep_hinge(udid, degrees, duration)
-    wait_for_screen(udid, degrees)
+    try:
+        sweep_hinge(udid, degrees, duration)
+        wait_for_screen(udid, degrees)
+    except DuoError as error:
+        raise DuoStuck(str(error)) from error
     unknown_hinge(False)
 
 
@@ -515,7 +522,7 @@ def main():
             print(json.dumps(elements(udid), indent=2))
     except DuoError as error:
         print(f"duoctl: {error}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2 if isinstance(error, DuoStuck) else 1)
 
 
 if __name__ == "__main__":

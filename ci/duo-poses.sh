@@ -14,10 +14,11 @@ pose_call() {
 pose_pause() { pose_active && sleep "$1" && pose_active; }
 
 turn() {
-    local attempt
+    local attempt code
     for attempt in 1 2 3 4; do
         pose_active || return 1
-        pose_call rotate "$1" && return 0
+        if pose_call rotate "$1"; then return 0; else code=$?; fi
+        (( code != 2 )) || return 2
         if (( attempt < 4 )); then
             stamp duo.rotate-retry
             timed pose.rotate-wait pose_pause 3 || return 1
@@ -143,7 +144,7 @@ rerun_duo_stuck_tests() {
 }
 
 process_duo_pose_request() {
-    local claimed="$POSEFILE.inflight" request token action reply outcome newline attempted=0
+    local claimed="$POSEFILE.inflight" request token action reply outcome newline attempted=0 code
     [[ -f "$POSEFILE" ]] || return 0
     [[ ! -e "$claimed" ]] || { echo "An earlier pose request is still claimed" >&2; return 1; }
     mv "$POSEFILE" "$claimed" || return 1
@@ -190,10 +191,19 @@ process_duo_pose_request() {
             if apply_duo_pose "$action"; then
                 outcome=ok
             else
-                outcome=stuck
-                if pose_active && take_duo_recovery reseat 4; then
-                    DUOCTL_DEADLINE=$(( $(date +%s) + 150 ))
-                    reseat_duo_pose "$action" && outcome=ok
+                code=$?
+                outcome=failed
+                if (( code == 2 )) || [[ -f "$DUOCTL_UNKNOWN_FILE" ]]; then
+                    outcome=stuck
+                    if pose_active && take_duo_recovery reseat 4; then
+                        DUOCTL_DEADLINE=$(( $(date +%s) + 150 ))
+                        if reseat_duo_pose "$action"; then
+                            outcome=ok
+                        else
+                            code=$?
+                            if (( code != 2 )) && [[ ! -f "$DUOCTL_UNKNOWN_FILE" ]]; then outcome=failed; fi
+                        fi
+                    fi
                 fi
             fi;;
         *) attempted=1; if pose_active && apply_duo_pose "$action"; then outcome=ok; else outcome=failed; fi;;

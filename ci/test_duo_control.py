@@ -215,6 +215,16 @@ class DisplayTransitionTests(unittest.TestCase):
         hinge.assert_called_once()
         state.assert_not_called()
 
+    def test_cli_distinguishes_stuck_displays_from_ordinary_rotation_failures(self):
+        for error, code in [(duoctl.DuoStuck("no display"), 2), (duoctl.DuoError("unsupported rotation"), 1)]:
+            with self.subTest(error=error), \
+                 patch.object(duoctl.sys, "argv", ["duoctl", "--quiet", "rotate", "landscape"]), \
+                 patch.object(duoctl, "resolve_udid", return_value="synthetic"), \
+                 patch.object(duoctl, "rotate", side_effect=error):
+                with self.assertRaises(SystemExit) as failure:
+                    duoctl.main()
+                self.assertEqual(failure.exception.code, code)
+
 
 class PoseRequestTests(unittest.TestCase):
     shell_binary = "bash"
@@ -236,7 +246,7 @@ stamp() {{ :; }}
 timed() {{ shift; "$@"; }}
 sleep() {{ :; }}
 diagnose_duo_stuck() {{ :; }}
-reseat_duo_pose() {{ return 1; }}
+reseat_duo_pose() {{ return 2; }}
 {body}
 """
         return subprocess.run([self.shell_binary, "-c", script], text=True, capture_output=True, timeout=5,
@@ -253,9 +263,14 @@ reseat_duo_pose() {{ return 1; }}
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), ["rotate portrait"] * 4)
 
+    def test_inactive_display_goes_directly_to_reseat_not_four_rotation_attempts(self):
+        result = self.shell('pose_call() { echo "$*" >> "$TRACE"; return 2; }; turn portrait')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), ["rotate portrait"])
+
     def test_failed_pose_exhausts_reseat_and_replies_stuck_not_success(self):
         self.request.write_text(self.token + "\nlandscape")
-        result = self.shell("apply_duo_pose() { return 1; }; process_duo_pose_request")
+        result = self.shell("apply_duo_pose() { return 2; }; process_duo_pose_request")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(Path(str(self.request) + "." + self.token + ".result").read_text().strip(), "stuck")
         self.assertFalse(self.request.exists())
@@ -357,7 +372,7 @@ prepare_duo_simulator
         self.request.write_text(self.token + "\nlandscape")
         result = self.shell("""
 stamp() { echo "$1" >> "$TRACE"; }
-apply_duo_pose() { return 1; }
+apply_duo_pose() { return 2; }
 reseat_duo_pose() { echo "closed then $1" >> "$TRACE"; }
 process_duo_pose_request
 """)
@@ -370,13 +385,35 @@ process_duo_pose_request
         self.request.write_text(self.token + "\nlandscape")
         Path(str(self.request) + ".reseat-count").write_text("4")
         result = self.shell("""
-apply_duo_pose() { return 1; }
+apply_duo_pose() { return 2; }
 reseat_duo_pose() { echo unexpected >> "$TRACE"; }
 process_duo_pose_request
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.trace.exists())
         self.assertEqual(Path(str(self.request) + ".reseat-count").read_text(), "4")
+
+    def test_supported_display_with_unsupported_rotation_is_not_reclassified_as_stuck(self):
+        self.request.write_text(self.token + "\nlandscape")
+        result = self.shell("""
+apply_duo_pose() { return 1; }
+reseat_duo_pose() { echo unexpected >> "$TRACE"; }
+process_duo_pose_request
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(str(self.request) + "." + self.token + ".result").read_text().strip(), "failed")
+        self.assertFalse(self.trace.exists())
+        self.assertFalse(Path(str(self.request) + ".reseat-count").exists())
+
+    def test_rotation_regression_after_reseat_still_fails_without_app_off_recovery(self):
+        self.request.write_text(self.token + "\nlandscape")
+        result = self.shell("""
+apply_duo_pose() { return 2; }
+reseat_duo_pose() { return 1; }
+process_duo_pose_request
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(str(self.request) + "." + self.token + ".result").read_text().strip(), "failed")
 
     def test_app_off_recovery_is_counted_and_capped_at_two(self):
         self.request.write_text(self.token + "\nrecover landscape")

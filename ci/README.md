@@ -85,6 +85,8 @@ Keeping UI runs reliable on shared cloud machines:
   rerun of tests whose failures are **all** that stuck message. Mixed/product failures and
   unattributed runner failures still fail the lane. Original results, selected test IDs, first-stuck
   diagnostics and every counter remain in the artifacts and summary's **Duo recoveries** table.
+  `duoctl` exits with 2 for an inactive/unknown display handover; ordinary errors exit with 1.
+  An active display that refuses the requested rotation remains an ordinary failure, not `stuck`.
 - Each run's test server must be its own: the port must be free first, and the server stopped and
   waited for at the end.
 - A known failure is listed in `quarantine.txt` with its issue: it's skipped and the summary says
