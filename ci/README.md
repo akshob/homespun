@@ -233,7 +233,8 @@ All of them work on any Mac with Xcode 27.2, XcodeGen, ffmpeg and the iPhone Duo
 | `quarantine.txt` | known UI test failures, each with its issue, skipped until fixed |
 | `quarantine-oldapp.txt` | 1.0 app exclusions only for documented, intended server changes; never for data safety or core compatibility |
 
-Results (`*.xcresult`, logs, Duo screenshots) are in `ci-results/`, uploaded when a job fails.
+Results (`*.xcresult`, logs, Duo screenshots) are in `ci-results/`, uploaded when a job fails or
+a unit/UI test needed Xcode's retry. A flaky pass keeps its full snapshots and diagnostics too.
 The app build also archives a `HomespunReleaseScope` test manifest. `unit.sh` runs it with features
 off after the normal feature-enabled units, without resolving packages again. The quick iPhone lane
 includes the release-scope UI regression; the full iPhone lane keeps all purchase/deep-link tests.
@@ -260,7 +261,9 @@ oldest-item selection reveals clipped cells and taps their centres: the native h
 cell underneath navigation chrome can land on a toolbar control instead.
 Edge-to-edge checks first scroll to a full fixture row; a sparse capture month need not fill every column.
 Demo and redraw controls are queried by identifier, not the legacy Button role: current runtimes
-can report the same menu as a modern PopUpButton. Assertions and element wait budgets are unchanged.
+can report the same menu as a modern PopUpButton. Viewer identifier queries use indexed matches
+rather than lazy first-match traversal, including paging after Compare. Assertions, gestures and
+element wait budgets are unchanged.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS

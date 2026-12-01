@@ -11,6 +11,7 @@ from timing import duo_recovery_summary, timing_summary
 results, title = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "Tests")
 lines = [f"### {title}", "", "| Run | Passed | Failed | Skipped |", "|---|---|---|---|"]
 failures, perf = [], []
+keep_results = False
 def retried(bundle):
     """Tests that failed and then passed when Xcode ran them again (RETRY_UI)."""
     try:
@@ -41,11 +42,14 @@ for bundle in sorted(glob.glob(os.path.join(results, "*.xcresult"))):
         summary = json.loads(out)
     except Exception as error:  # an interrupted run leaves an unreadable bundle
         lines.append(f"| {name} | – | unreadable ({error.__class__.__name__}) | – |")
+        keep_results = True
         continue
     passed, failed, skipped = summary.get("passedTests", 0), summary.get("failedTests", 0), summary.get("skippedTests", 0)
     # A run that never got to its tests (no project, no simulator) failed too.
     mark = "❌" if failed or passed + failed + skipped == 0 else "✅"
     flaky = retried(bundle)
+    if mark == "❌" or flaky:
+        keep_results = True
     if mark == "✅" and flaky:
         mark = "⚠️"
         failures += [f"- **{name}** `{test}`: flaky (failed, then passed when run again)" for test in flaky]
@@ -82,3 +86,7 @@ path = os.environ.get("GITHUB_STEP_SUMMARY")
 if path:
     with open(path, "a") as file:
         file.write(report)
+output = os.environ.get("GITHUB_OUTPUT")
+if output:
+    with open(output, "a") as file:
+        file.write(f"has_test_issues={'true' if keep_results else 'false'}\n")

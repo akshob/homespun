@@ -23,7 +23,7 @@ extension XCUIApplication {
         launch()
     }
 
-    /// Menus can be PopUpButton in modern AX attributes but Button in legacy attributes.
+    /// Avoid legacy role filtering and lazy first-match traversal for stable identifiers.
     @MainActor func identified(_ identifier: String) -> XCUIElement {
         descendants(matching: .any).matching(identifier: identifier).element(boundBy: 0)
     }
@@ -379,8 +379,8 @@ extension XCUIApplication {
     /// A slow simulator can lose a swipe. Observe the page before trying exactly once more.
     @MainActor func pageItem(older: Bool, file: StaticString = #filePath, line: UInt = #line,
                              gesture: (() -> Void)? = nil) {
-        let viewer = descendants(matching: .any)["item.viewer"].firstMatch
-        let state = staticTexts["item.state"].firstMatch
+        let viewer = identified("item.viewer")
+        let state = identified("item.state")
         let before = viewer.value as? String
         let sentence = state.exists ? state.label : nil
         let swipe = gesture ?? {
@@ -552,7 +552,7 @@ extension XCUIApplication {
     /// taps a collection view near its corner, which on the viewer is the bottom toolbar.
     @MainActor func shownPage() -> XCUIElement {
         let pages = descendants(matching: .any).matching(identifier: "item.page")
-        return pages.allElementsBoundByIndex.first { isOnScreen($0) } ?? pages.firstMatch
+        return pages.allElementsBoundByIndex.first { isOnScreen($0) } ?? pages.element(boundBy: 0)
     }
 
     /// The share of the screen that isn't near black (the viewer's background).

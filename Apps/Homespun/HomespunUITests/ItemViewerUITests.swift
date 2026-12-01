@@ -24,8 +24,8 @@ final class ItemViewerUITests: XCTestCase {
         let photos = app.gridItems().matching(NSPredicate(format: "label BEGINSWITH 'Photo' OR label BEGINSWITH 'Live Photo'"))
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 30), "no seeded photos")
         XCTAssertGreaterThanOrEqual(photos.count, 2, "needs two synthetic photos")
-        let viewer = app.descendants(matching: .any)["item.viewer"].firstMatch
-        let details = app.descendants(matching: .any)["details.list"].firstMatch
+        let viewer = app.identified("item.viewer")
+        let details = app.identified("details.list")
         let back = app.buttons["item.close"], done = app.buttons["details.done"]
         var index = 0
         XCTAssertTrue(open(photos.element(boundBy: index), app), "the photo didn't open")
@@ -240,7 +240,7 @@ final class ItemViewerUITests: XCTestCase {
                 app.goBack()
                 require(viewer.waitForNonExistence(timeout: 5), "\(recipe): Back didn't close the viewer")
             }
-            require(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 5), "\(recipe): no grid after Back")
+            require(app.identified("grid").waitForExistence(timeout: 5), "\(recipe): no grid after Back")
             index = 1 - index
             let next = photos.element(boundBy: index)
             require(app.reveal(next) && next.isHittable, "\(recipe): the grid is blocked")
@@ -252,7 +252,7 @@ final class ItemViewerUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 300)),
                     withVelocity: .fast, thenHoldForDuration: 0)
         require(viewer.waitForNonExistence(timeout: 5), "swiping without Details didn't close the viewer")
-        require(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 5), "no grid after swipe-to-close")
+        require(app.identified("grid").waitForExistence(timeout: 5), "no grid after swipe-to-close")
         let next = photos.element(boundBy: 1 - index)
         require(app.reveal(next) && next.isHittable, "the grid is blocked after swipe-to-close")
     }
@@ -297,14 +297,14 @@ final class ItemViewerUITests: XCTestCase {
         XCTAssertTrue(compact.waitForExistence(timeout: 30), "the compact copy didn't load")
         XCTAssertFalse(app.tab("Library").isHittable, "the tab bar is reachable through Compare")
         XCTAssertTrue(original.label.contains("on this iPhone"), original.label)
-        let split = app.descendants(matching: .any)["compare.split"]
+        let split = app.identified("compare.split")
         XCTAssertEqual(split.value as? String, "Split at 50 percent")
         attach(app, "Compare")
         let start = split.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -120, dy: 0)))
         let moved = split.value as? String ?? ""
         XCTAssertNotEqual(moved, "Split at 50 percent")
-        app.descendants(matching: .any)["compare.image"].pinch(withScale: 2.5, velocity: 2)
+        app.identified("compare.image").pinch(withScale: 2.5, velocity: 2)
         attach(app, "Compare, split moved and zoomed (\(moved))")
         app.buttons["Compact Copy"].tap()
         XCTAssertFalse(original.exists)
@@ -313,7 +313,7 @@ final class ItemViewerUITests: XCTestCase {
 
         // Swipe back to the item before it: not backed up, with Back Up.
         XCTAssertTrue(state.waitForExistence(timeout: 5))
-        let viewer = app.descendants(matching: .any)["item.viewer"]
+        let viewer = app.identified("item.viewer")
         app.pageItem(older: true)
         XCTAssertTrue(waitFor(state, label: "Not backed up · only on this iPhone"), state.label)
         XCTAssertTrue(app.buttons["item.action"].label.contains("Back Up"))
@@ -337,7 +337,7 @@ final class ItemViewerUITests: XCTestCase {
         }
         item.press(forDuration: 0.7)
         app.buttons["Show Details"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["details.list"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.identified("details.list").waitForExistence(timeout: 5),
                       "Show Details didn't open the viewer's Details")
         app.buttons["details.done"].tap()
         app.goBack()
@@ -434,7 +434,7 @@ final class ItemViewerUITests: XCTestCase {
             XCTAssertTrue(open(item.firstMatch, app), "the item didn't open")
             attach(app, "Review: viewer, \(demo)")
             app.buttons["item.details"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["details.problem"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.identified("details.problem").waitForExistence(timeout: 10))
             if demo == "failed" {
                 XCTAssertTrue(app.buttons["details.tryAgain"].exists)
                 XCTAssertTrue(app.buttons["details.keep"].exists)
@@ -457,8 +457,8 @@ final class ItemViewerUITests: XCTestCase {
 
     /// A Details row, read as one element: its title, then its detail.
     @MainActor private func row(_ app: XCUIApplication, _ start: String) -> XCUIElement {
-        app.descendants(matching: .any)["details.list"].descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        app.identified("details.list").descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", start)).element(boundBy: 0)
     }
 
     @MainActor private func waitFor(_ element: XCUIElement, label: String? = nil, prefix: String? = nil,
