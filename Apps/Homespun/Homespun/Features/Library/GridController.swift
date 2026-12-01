@@ -224,7 +224,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         statusPreparation?.cancel()
         let offset = collectionView.contentOffset
         statusPreparation = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self else { return }
             let isIdle = {
                 self.isFront && self.presentedViewer == nil && !self.tracking && !self.animatingScroll
