@@ -1,8 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 import Testing
+import SwiftUI
+import UIKit
 @testable import Homespun
 
 struct PerfMonitorTests {
+    @Test @MainActor func disabledMonitorDoesNotCreateAnAccessibilityElement() {
+        @MainActor func monitors(in view: UIView) -> Int {
+            (view.accessibilityIdentifier == "perf.monitor" ? 1 : 0)
+                + view.subviews.reduce(0) { $0 + monitors(in: $1) }
+        }
+        for enabled in [false, true] {
+            let host = UIHostingController(rootView: PerfMonitorLabel(enabled: enabled))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+            window.rootViewController = host
+            window.isHidden = false
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            host.view.layoutIfNeeded()
+            #expect(monitors(in: host.view) == (enabled ? 1 : 0))
+        }
+    }
+
     @Test @MainActor func snapshotsAreReportedSeparatelyFromProductFrames() {
         var totals = PerfMonitor.FrameTotals()
         totals.add(0.016, refresh: 0.016, snapshot: false)

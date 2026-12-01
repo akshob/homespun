@@ -457,7 +457,17 @@ final class PerfMonitor {
 }
 
 /// The monitor's totals in a hidden label the UI tests read (only with `-perfMonitor`).
-struct PerfMonitorLabel: UIViewRepresentable {
+struct PerfMonitorLabel: View {
+    let enabled: Bool
+
+    init(enabled: Bool = PerfMonitor.shared.enabled) { self.enabled = enabled }
+
+    var body: some View {
+        if enabled { PerfMonitorSnapshotLabel() }
+    }
+}
+
+private struct PerfMonitorSnapshotLabel: UIViewRepresentable {
     final class Coordinator {
         let observer = UUID()
     }
@@ -466,7 +476,6 @@ struct PerfMonitorLabel: UIViewRepresentable {
 
     func makeUIView(context: Context) -> SnapshotLabel {
         let label = SnapshotLabel()
-        label.isHidden = !PerfMonitor.shared.enabled
         label.isUserInteractionEnabled = false
         label.font = .systemFont(ofSize: 1)
         label.alpha = 0.01
