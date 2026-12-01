@@ -193,10 +193,10 @@ class DisplayTransitionTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
     def test_real_timed_out_child_is_killed_and_joined_promptly(self):
-        started = time.monotonic()
+        started = time.perf_counter()
         with self.assertRaisesRegex(duoctl.DuoError, "timed out"):
             duoctl.run([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.02)
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.perf_counter() - started, 2)
 
     def test_external_read_retries_once_and_respects_request_deadline(self):
         result = subprocess.CompletedProcess(["synthetic"], 0, "ok", "")
