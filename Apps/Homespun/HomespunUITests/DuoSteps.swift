@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import XCTest
 
-private let duoHostActionTimeout: TimeInterval = 180
+private let duoHostActionTimeout: TimeInterval = 480
 
 @MainActor @discardableResult
 func requestDuoHostAction(_ action: String, requestFile: String, timeout: TimeInterval = duoHostActionTimeout,
+                          recovering: Bool = false,
                           file: StaticString = #filePath, line: UInt = #line) -> Bool {
     let token = UUID().uuidString
     let reply = requestFile + "." + token + ".result"
@@ -44,6 +45,17 @@ func requestDuoHostAction(_ action: String, requestFile: String, timeout: TimeIn
         }
         let outcome = try String(contentsOfFile: reply, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         try FileManager.default.removeItem(atPath: reply)
+        if outcome == "stuck" {
+            if !recovering {
+                XCUIApplication().terminate()
+                let recovered = XCTContext.runActivity(named: "Duo app-off recovery: \(action)") { _ in
+                    requestDuoHostAction("recover " + action, requestFile: requestFile, timeout: timeout,
+                                         recovering: true, file: file, line: line)
+                }
+                XCTFail("Duo simulator stuck: \(action); recovered=\(recovered)", file: file, line: line)
+            }
+            return false
+        }
         guard outcome == "ok" else {
             XCTFail("Simulator action \(action) failed on the host; see the poses log.", file: file, line: line)
             return false

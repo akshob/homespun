@@ -67,6 +67,13 @@ if quarantined:
               *[f"- `{parts[0]}` {parts[1] if len(parts) > 1 else ''}" for parts in quarantined]]
 if perf:
     lines += ["", "#### Performance", "```", *perf, "```"]
+for manifest in sorted(glob.glob(os.path.join(results, "*-duo-recovery.json"))):
+    recovery = json.loads(open(manifest).read())
+    lines += ["", "#### Duo boundary rerun",
+              "One simulator reboot; only these stuck-only failures were selected (original results remain above):",
+              *[f"- `{test}`" for test in recovery["tests"]]]
+    if recovery["other_failures"]:
+        lines += ["Other failures remain failures regardless of the rerun."]
 lines += timing_summary(results)
 lines += duo_recovery_summary(results)
 report = "\n".join(lines) + "\n"

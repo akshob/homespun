@@ -64,10 +64,10 @@ reboot_duo_simulator() {
 }
 
 prepare_duo_simulator() {
-    local rebooted=0
+    local rebooted=${DUO_REBOOTED:-0}
     if ! timed simulator.duo-warm "$DUOCTL" -d "$SIM" state \
        && ! timed simulator.duo-warm "$DUOCTL" -d "$SIM" state; then
-        reboot_duo_simulator || return 1
+        (( rebooted == 0 )) && reboot_duo_simulator || return 1
         rebooted=1
         timed simulator.duo-warm "$DUOCTL" -d "$SIM" state || return 1
     fi
@@ -95,6 +95,53 @@ discard_duo_cancellations() {
     done
 }
 
+take_duo_recovery() {
+    local kind=$1 limit=$2 count=0 counter="$POSEFILE.$1-count"
+    [[ ! -f "$counter" ]] || read -r count < "$counter"
+    (( count < limit )) || return 1
+    printf '%s\n' "$(( count + 1 ))" > "$counter"
+    stamp "duo.$kind"
+}
+
+reseat_duo_pose() {
+    local action=$1 target=180
+    [[ "$action" != folded ]] || target=0
+    pose_call reseat "$target" && apply_duo_pose "$action"
+}
+
+diagnose_duo_stuck() {
+    [[ ! -f "$POSEFILE.diagnosed" ]] || return 0
+    touch "$POSEFILE.diagnosed"
+    stamp duo.diagnostics
+    python3 "$ROOT/ci/duo-recovery.py" diagnose "$SIM" "$RESULTS/$NAME-stuck" "$DUOCTL"
+}
+
+rerun_duo_stuck_tests() {
+    [[ -f "$POSEFILE.stuck" && ! -f "$POSEFILE.midrun-reboot" ]] || return 1
+    local selection tests other
+    selection=$(python3 "$ROOT/ci/duo-recovery.py" select "$RESULT") || return 1
+    printf '%s\n' "$selection" > "$RESULTS/$NAME-duo-recovery.json"
+    tests=$(printf '%s' "$selection" | python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)["tests"]))') || return 1
+    other=$(printf '%s' "$selection" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["other_failures"]))') || return 1
+    [[ -n "$tests" ]] || return 1
+    local attempt
+    for attempt in {1..180}; do
+        [[ -f "$POSEFILE.inflight" ]] || break
+        sleep 1
+    done
+    [[ ! -f "$POSEFILE.inflight" ]] || return 1
+    touch "$POSEFILE.midrun-reboot"
+    stamp duo.midrun-reboot
+    reboot_duo_simulator || return 1
+    rm -f "$POSEFILE.stuck" "$POSEFILE.hinge-unknown"
+    local DUO_REBOOTED=1
+    prepare_duo_simulator || return 1
+    local ONLY=$tests RESULT="$RESULTS/$NAME-rerun.xcresult" LOG="$RESULTS/$NAME-rerun.log"
+    stamp duo.rerun
+    run_tests || return 1
+    (( other == 0 ))
+}
+
 process_duo_pose_request() {
     local claimed="$POSEFILE.inflight" request token action reply outcome newline
     [[ -f "$POSEFILE" ]] || return 0
@@ -114,15 +161,64 @@ process_duo_pose_request() {
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) request $token: $action"
     local DUOCTL_DEADLINE=$(( $(date +%s) + ${DUO_POSE_TIMEOUT:-120} ))
     local DUOCTL_CANCEL_FILE="$POSEFILE.$token.cancel"
-    export DUOCTL_DEADLINE DUOCTL_CANCEL_FILE
+    local DUOCTL_UNKNOWN_FILE="$POSEFILE.hinge-unknown"
+    export DUOCTL_DEADLINE DUOCTL_CANCEL_FILE DUOCTL_UNKNOWN_FILE
     stamp pose.request.start
-    if pose_active && apply_duo_pose "$action"; then outcome=ok; else outcome=failed; fi
+    if ! pose_active; then
+        outcome=failed
+    elif [[ -f "$POSEFILE.stuck" && "$action" != recover\ * ]]; then
+        stamp duo.stuck-fast
+        outcome=stuck
+    else case "$action" in
+        recover\ *)
+            action=${action#recover }
+            if take_duo_recovery recover 2; then
+                if reseat_duo_pose "$action"; then
+                    rm -f "$POSEFILE.stuck"
+                    outcome=ok
+                else
+                    touch "$POSEFILE.stuck"
+                    outcome=stuck
+                fi
+            else
+                touch "$POSEFILE.stuck"
+                outcome=stuck
+            fi;;
+        landscape|portrait|laptop|folded)
+            if apply_duo_pose "$action"; then
+                outcome=ok
+            else
+                outcome=stuck
+                if pose_active && take_duo_recovery reseat 4; then
+                    DUOCTL_DEADLINE=$(( $(date +%s) + 150 ))
+                    reseat_duo_pose "$action" && outcome=ok
+                fi
+            fi;;
+        *) if pose_active && apply_duo_pose "$action"; then outcome=ok; else outcome=failed; fi;;
+    esac
+    fi
+    if [[ -f "$DUOCTL_UNKNOWN_FILE" ]]; then
+        # A killed sweep must leave a known closed hinge, even after the caller cancelled.
+        local DUOCTL_CANCEL_FILE="" DUOCTL_DEADLINE=$(( $(date +%s) + 90 ))
+        export DUOCTL_CANCEL_FILE DUOCTL_DEADLINE
+        if pose_call reseat 0; then
+            stamp duo.sweep-finished
+        else
+            touch "$POSEFILE.stuck"
+            outcome=stuck
+        fi
+        DUOCTL_CANCEL_FILE="$POSEFILE.$token.cancel"
+    fi
     if [[ -f $DUOCTL_CANCEL_FILE ]]; then
         outcome=cancelled
         stamp duo.cancelled
     elif ! pose_active; then
-        outcome=failed
+        [[ "$outcome" == stuck ]] || outcome=failed
         stamp duo.request-timeout
+    fi
+    if [[ "$outcome" == stuck ]]; then
+        stamp duo.stuck
+        diagnose_duo_stuck
     fi
     stamp pose.request.end
     echo "request $token result: $outcome"

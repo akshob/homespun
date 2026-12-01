@@ -74,6 +74,17 @@ Keeping UI runs reliable on shared cloud machines:
   is named as flaky in the summary, and a test that fails twice still fails the run.
 - When the simulator can't start or reach the test runner (no test ran), it's rebooted and the run
   tried once more.
+- Duo hinge changes cross 25°, 60°, 120° and 155° separately, reading the hinge and display after
+  each step. Calls slower than three seconds trigger bounded back-off and slower sweeps.
+  A failed pose gets one full-close/reopen re-seat (at most four per lane). If still stuck, the
+  test terminates the app, requests app-off recovery (at most twice per lane), and fails that
+  attempt with `Duo simulator stuck:` so Xcode's single retry starts clean. Failed recovery
+  makes later pose requests return `stuck` immediately. Interrupted sweeps are re-seated before
+  releasing their request, including cancelled requests.
+- Only after xcodebuild exits, persistent Duo stuck state permits one simulator reboot and one
+  rerun of tests whose failures are **all** that stuck message. Mixed/product failures and
+  unattributed runner failures still fail the lane. Original results, selected test IDs, first-stuck
+  diagnostics and every counter remain in the artifacts and summary's **Duo recoveries** table.
 - Each run's test server must be its own: the port must be free first, and the server stopped and
   waited for at the end.
 - A known failure is listed in `quarantine.txt` with its issue: it's skipped and the summary says

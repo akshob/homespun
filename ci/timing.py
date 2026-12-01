@@ -32,7 +32,9 @@ def intervals(events):
 
 
 def duo_recovery_summary(results):
-    kinds = ("hinge-retry", "call-timeout", "rotate-retry", "open-retry", "reboot", "cancelled", "request-timeout")
+    kinds = ("hinge-retry", "call-timeout", "rotate-retry", "open-retry", "reboot", "cancelled", "request-timeout",
+             "backoff", "reseat", "recover", "stuck", "stuck-fast", "sweep-finished", "midrun-reboot", "rerun",
+             "diagnostics")
     rows = []
     for path in sorted(Path(results).glob("*-timing.tsv")):
         events = read_events(path)
