@@ -197,29 +197,63 @@ extension XCUIApplication {
         XCTAssertTrue(automaticToggle.waitForExistence(timeout: 10), "no Automatic Mode page", file: file, line: line)
     }
 
-    /// Flips a switch: its knob on an iPhone (the row's middle is its label), the checkbox itself on
-    /// iPhone Duo's inner display.
+    /// Never drag a switch in a pushed page: iOS can interpret that as a navigation pop.
     @MainActor func tapSwitch(_ toggle: XCUIElement) {
         let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
-        let frame = control.frame
-        if frame.height > 0, (1.6...3.0).contains(frame.width / frame.height),
-           let value = control.value as? String, value == "0" || value == "1" {
-            let start = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.22 : 0.78, dy: 0.5))
-            let end = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.78 : 0.22, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: end)
-        } else {
-            control.tap()
+        control.tap()
+    }
+
+    @MainActor @discardableResult
+    func turnOnSwitch(_ toggle: XCUIElement, asks outcome: XCUIElement,
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        let ready = Date().addingTimeInterval(10)
+        while Date() < ready, !(control.exists && control.isHittable && control.isEnabled) { usleep(250_000) }
+        guard control.exists, control.isHittable, control.isEnabled, !sheets.firstMatch.exists,
+              !alerts.firstMatch.exists else {
+            XCTFail("switch page is not ready", file: file, line: line)
+            return false
         }
+        for attempt in 0...1 {
+            control.tap()
+            if outcome.waitForExistence(timeout: 10) { return true }
+            guard toggle.exists, screenTitle("Automatic Mode").exists else {
+                XCTFail("switch tap left the Automatic Mode page", file: file, line: line)
+                return false
+            }
+            guard control.value as? String == "0" else {
+                XCTFail("product bug: switch is on but nothing was asked", file: file, line: line)
+                return false
+            }
+            guard !sheets.firstMatch.exists, !alerts.firstMatch.exists else {
+                XCTFail("switch presented an unexpected question", file: file, line: line)
+                return false
+            }
+            if attempt == 0 {
+                XCTContext.runActivity(named: "switch tap not delivered; retrying once") { activity in
+                    let shot = XCTAttachment(screenshot: screenshot())
+                    shot.lifetime = .keepAlways
+                    activity.add(shot)
+                }
+            }
+        }
+        XCTFail("switch tap was not delivered after one retry", file: file, line: line)
+        return false
+    }
+
+    @MainActor func assertSwitch(_ toggle: XCUIElement, value: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, toggle.value as? String != value { usleep(250_000) }
+        XCTAssertEqual(toggle.value as? String, value, file: file, line: line)
     }
 
     /// Turns automatic mode on from its page for everything not backed up yet (Debug builds have
     /// the purchase), and lets it send notifications.
     @MainActor func turnOnAutomaticMode(file: StaticString = #filePath, line: UInt = #line) {
         if !automaticToggle.exists { openAutomaticMode(file: file, line: line) }
-        tapSwitch(automaticToggle)
         let everything = buttons["Everything not backed up yet"].firstMatch
-        XCTAssertTrue(everything.waitForExistence(timeout: 10), "turning it on didn't ask what to back up",
-                      file: file, line: line)
+        guard turnOnSwitch(automaticToggle, asks: everything, file: file, line: line) else { return }
         everything.tap()
         // iOS asks once whether Homespun may send notifications.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]

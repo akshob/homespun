@@ -27,6 +27,8 @@ struct AutomaticModeView: View {
     let model: AppModel
     @State private var askingScope = false
     @State private var unlocking = false
+    @State private var requested = false
+    @State private var enabling = false
     /// Unlocked on the sheet: ask what to back up once it has closed.
     @State private var turnOnAfterUnlock = false
     /// The slider's position while dragging (saved when it settles), and its live count.
@@ -42,7 +44,9 @@ struct AutomaticModeView: View {
         let enabled = automatic.enabled && premium.isUnlocked
         List {
             Section {
-                Toggle("Automatic Mode", isOn: Binding(get: { enabled }, set: { on in
+                Toggle("Automatic Mode", isOn: $requested)
+                .onChange(of: requested) { _, on in
+                    guard on != enabled else { return }
                     if !on {
                         automatic.disable()
                     } else if premium.isUnlocked {
@@ -50,7 +54,7 @@ struct AutomaticModeView: View {
                     } else {
                         unlocking = true
                     }
-                }))
+                }
                 .tint(Theme.accent)
                 .disabled(!settings.canCompact)
                 .accessibilityIdentifier("automatic.toggle")
@@ -117,6 +121,8 @@ struct AutomaticModeView: View {
             if turnOnAfterUnlock {
                 turnOnAfterUnlock = false
                 askingScope = true
+            } else {
+                requested = enabled
             }
         }) {
             UnlockSheet(feature: .automatic, premium: premium, server: model.library.serverName) {
@@ -124,9 +130,17 @@ struct AutomaticModeView: View {
             }
         }
         .alert("Back up what's already here too?", isPresented: $askingScope) {
-            Self.scopeButtons(automatic)
+            Button("Only New Ones") { enable(existing: false) }
+            Button("Everything not backed up yet") { enable(existing: true) }
+                .accessibilityIdentifier("automatic.everything")
+            Button("Cancel", role: .cancel) { requested = enabled }
         } message: {
             Text(Self.scopeMessage(count: model.library.library.state.count(.notBackedUp)))
+        }
+        .onAppear { requested = enabled }
+        .onChange(of: enabled) { _, value in requested = value }
+        .onChange(of: askingScope) { _, asking in
+            if !asking && !enabling { requested = enabled }
         }
         .task(id: automatic.compactSchedule) { await updatePreview(automatic.compactSchedule) }
     }
@@ -232,12 +246,13 @@ struct AutomaticModeView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// The choice when turning it on (05·2.2). The test suite taps "Everything not backed up yet".
-    @ViewBuilder static func scopeButtons(_ automatic: AutomaticMode) -> some View {
-        Button("Only New Ones") { Task { await automatic.enable(existing: false) } }
-        Button("Everything not backed up yet") { Task { await automatic.enable(existing: true) } }
-            .accessibilityIdentifier("automatic.everything")
-        Button("Cancel", role: .cancel) {}
+    private func enable(existing: Bool) {
+        enabling = true
+        Task {
+            await model.automatic.enable(existing: existing)
+            requested = model.automatic.enabled && model.premium.isUnlocked
+            enabling = false
+        }
     }
 
     static func scopeMessage(count: Int) -> String {

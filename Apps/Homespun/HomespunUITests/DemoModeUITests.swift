@@ -176,9 +176,12 @@ final class DemoModeUITests: XCTestCase {
         // Automatic Mode (unlocked in a build from Xcode): on for everything not backed up, and it starts
         // at once, asking iOS nothing (no notifications, no background tasks in the demo).
         app.openAutomaticMode()
-        app.tapSwitch(app.automaticToggle)
         let everything = app.buttons["Everything not backed up yet"].firstMatch
-        XCTAssertTrue(everything.waitForExistence(timeout: 10), "turning on Automatic Mode didn't ask what to back up")
+        guard app.turnOnSwitch(app.automaticToggle, asks: everything) else { return }
+        app.assertSwitch(app.automaticToggle, value: "1")
+        app.alerts.buttons["Cancel"].tap()
+        app.assertSwitch(app.automaticToggle, value: "0")
+        guard app.turnOnSwitch(app.automaticToggle, asks: everything) else { return }
         everything.tap()
         let on = Date().addingTimeInterval(10)
         while app.automaticToggle.value as? String != "1", Date() < on { usleep(250_000) }
@@ -232,9 +235,10 @@ final class DemoModeUITests: XCTestCase {
         app.openAutomaticMode()
         let toggle = app.automaticToggle
         XCTAssertEqual(toggle.value as? String, "0")
-        app.tapSwitch(toggle)
+        guard app.turnOnSwitch(toggle, asks: app.buttons["unlock.buy"]) else { return }
+        app.assertSwitch(toggle, value: "1")
         expectUnlockSheet("Turn On Automatic Mode")
-        XCTAssertEqual(toggle.value as? String, "0", "on without the purchase")
+        app.assertSwitch(toggle, value: "0")
         app.goBack(from: "Automatic Mode")
 
         let cloud = app.buttons["settings.connectors"]
