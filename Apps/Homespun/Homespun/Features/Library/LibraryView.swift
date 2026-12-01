@@ -340,7 +340,7 @@ struct LibraryView: View, Equatable {
         }
         guard settings.isPaired else { return demo + "\(state.cells.count.formatted()) items · not connected" }
         if case .unreachable = settings.serverStatus { return demo + "Can't reach \(controller.serverName)" }
-        if state.cells.contains(where: \.checkingLegacy) { return "Checking with \(controller.serverName)…" }
+        if state.hasCheckingLegacy { return "Checking with \(controller.serverName)…" }
         return demo + Self.backupSubtitle(state: state, server: controller.serverName)
     }
 
@@ -653,6 +653,13 @@ final class SectionCounts {
 
         init(from previous: Snapshot, to data: GridData) {
             let open = Dictionary(data.sections.map { ($0.id, $0.open) }, uniquingKeysWith: { a, _ in a })
+            snapshot = Snapshot(open: open, selectable: data.selectable, cells: data.cells, restoring: data.restoringSelection)
+            // The first data replaces every header; there is no need to visit all selected identifiers.
+            if previous.cells.isEmpty {
+                changed = previous.open != open || previous.selectable != data.selectable
+                changedSections = Set(previous.open.keys).union(open.keys)
+                return
+            }
             let selection: Set<String>
             if previous.restoring == data.restoringSelection,
                let indices = data.cells.changedIndices(from: previous.cells),
@@ -678,7 +685,6 @@ final class SectionCounts {
                     changedSections.insert(data.sections[lower].id)
                 }
             }
-            snapshot = Snapshot(open: open, selectable: data.selectable, cells: data.cells, restoring: data.restoringSelection)
         }
     }
 

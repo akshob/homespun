@@ -191,6 +191,7 @@ struct LibraryState: Equatable, Sendable {
     /// Where each cell is, so a grid cell finds its current state by id.
     private(set) var positions: [String: Int] = [:]
     private var counts: [Filter: Int] = [:]
+    private(set) var hasCheckingLegacy = false
     /// Items backed up without a compact copy yet, with when it's due (kept for job updates).
     private var backedUp: [String: Date?] = [:]
     private var compactInProgress = Set<String>()
@@ -207,14 +208,21 @@ struct LibraryState: Equatable, Sendable {
     private mutating func reindex() {
         var positions: [String: Int] = [:]
         positions.reserveCapacity(cells.count)
-        var counts: [Filter: Int] = [:]
+        var notBackedUp = 0, readyToFree = 0, atHome = 0, needsAttention = 0, copyLater = 0
+        var checkingLegacy = false
         for (index, cell) in cells.enumerated() {
             if positions[cell.id] == nil { positions[cell.id] = index }
-            for filter in Filter.allCases where filter != .all && cell.matches(filter) { counts[filter, default: 0] += 1 }
+            if cell.isNotBackedUp, cell.badge != .failed { notBackedUp += 1 }
+            if cell.canFree { readyToFree += 1 }
+            if cell.badge == .backedUp { atHome += 1 }
+            if cell.badge == .failed || cell.badge == .recovery && !cell.checkingLegacy { needsAttention += 1 }
+            if cell.badge == .copyLater { copyLater += 1 }
+            checkingLegacy = checkingLegacy || cell.checkingLegacy
         }
-        counts[.all] = cells.count
         self.positions = positions
-        self.counts = counts
+        counts = [.all: cells.count, .notBackedUp: notBackedUp, .readyToFree: readyToFree,
+                  .atHome: atHome, .needsAttention: needsAttention, .copyLater: copyLater]
+        hasCheckingLegacy = checkingLegacy
     }
 
     static func == (lhs: LibraryState, rhs: LibraryState) -> Bool { lhs.cells == rhs.cells }
