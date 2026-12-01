@@ -1141,6 +1141,33 @@ import UIKit
         try await job.ledger.store.close()
     }
 
+    @Test func catalogCopiesWaitForTheirReceiptInsteadOfInsertingTemporaryRows() async throws {
+        let fixture = try await Fixture.make()
+        let catalog = fixture.session.library
+        let original = try sample(catalog, "photo")
+        let item = try #require(catalog.demoItem(original.id))
+        let library = LibraryModel(catalog: catalog)
+        defer { library.stopObserving() }
+        await library.reload()
+        let before = GridData(state: library.state, filter: .all, media: nil, months: catalog.contents().months)
+
+        let copy = try await catalog.addCompactCopy(of: original.id, files: item.files, move: false)
+        #expect(catalog.contents().ids.contains(copy), "The import exists for verification and recovery")
+        await library.reload()
+        #expect(library.state.cells.map(\.id) == before.ids, "An import without a receipt must not insert a temporary row")
+        #expect(library.state.cell(original.id)?.canFree == false)
+
+        let receipt = CompactLedger.Entry(compactIdentifier: copy, originalBytes: 100, compactBytes: 10,
+                                         savedAt: Date(), serverAssetID: "demo-original")
+        await library.update(ledger: [original.id: receipt], job: [:])
+        let after = GridData(state: library.state, filter: .all, media: nil, months: catalog.contents().months)
+        #expect(library.state.cell(copy)?.original == original.id)
+        #expect(library.state.cell(original.id) == nil)
+        #expect(library.state.cells.count == before.cells.count)
+        let position = try #require(before.positions[original.id])
+        #expect(GridChange.replacements(from: before, to: after) == [position])
+    }
+
     @Test func catalogObservationCancelsAndDoesNotRetainTheCatalog() async throws {
         let fixture = try await Fixture.make()
         var catalog: DemoLibrary? = DemoLibrary(folder: fixture.folder.appendingPathComponent("observed"),

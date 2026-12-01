@@ -225,6 +225,9 @@ the same process runs normally, so these checks still verify media reuse and suc
 Details row queries stay inside `details.list`, rather than searching labels across hidden tabs.
 Demo deletion questions use the `demo.prompt` window; it remains alive until UIKit finishes
 dismissing its alert, and the test checks that the window disappears before continuing.
+Leave the Demo uses the same retained presenter in `demo.leave.prompt`, so discovery changing
+the setup page cannot dismiss an unanswered confirmation. Catalog-owned imported copies remain
+available for verification, but enter the grid only when their ledger receipt is projected.
 Pairing helpers also wait for the estimate to close before using the Library. On the open Duo,
 oldest-item selection reveals clipped cells and taps their centres: the native hit point for a
 cell underneath navigation chrome can land on a toolbar control instead.

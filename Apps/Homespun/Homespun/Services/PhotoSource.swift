@@ -140,6 +140,8 @@ struct LibraryContents: Sendable {
     var months: [String: Int] = [:]
     var media: [String: MediaInfo] = [:]
     var album: Set<String> = []
+    /// Catalog-owned imports stay out of the grid until their ledger receipt is available.
+    var receiptCopies: Set<String> = []
 }
 
 /// Free Up Space: checks originals again and removes them (`OriginalRemover`).
