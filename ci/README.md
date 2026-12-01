@@ -228,6 +228,7 @@ dismissing its alert, and the test checks that the window disappears before cont
 Pairing helpers also wait for the estimate to close before using the Library. On the open Duo,
 oldest-item selection reveals clipped cells and taps their centres: the native hit point for a
 cell underneath navigation chrome can land on a toolbar control instead.
+Edge-to-edge checks first scroll to a full fixture row; a sparse capture month need not fill every column.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS
