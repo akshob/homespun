@@ -106,7 +106,7 @@ def collect(results, destination):
     """Keep logs and SQLite metadata, never xcresult's large image/video Data directory."""
     results, destination = Path(results), Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    for pattern in ("*-timing.tsv", "*.log"):
+    for pattern in ("*-timing.tsv", "*.log", "*-duo-recovery.json"):
         for source in results.glob(pattern):
             if source.is_file():
                 shutil.copy2(source, destination / source.name)
