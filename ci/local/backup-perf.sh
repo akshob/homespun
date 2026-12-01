@@ -37,9 +37,9 @@ devices=json.load(sys.stdin)["devices"]
 sys.exit(any(d["state"]=="Booted" and d["udid"]!=sys.argv[1]
              for group in devices.values() for d in group))
 ' "$SIM"; then return; fi
-        if (( SECONDS - started >= 900 )); then
+        if (( SECONDS - started >= 1800 )); then
             print "PERF noisy host: load1=$loads[1], load5=$loads[2], limit=$limit; see host records" >> "$RESULT/budgets.log"
-            return 2
+            exit 2
         fi
         sleep 10
     done
