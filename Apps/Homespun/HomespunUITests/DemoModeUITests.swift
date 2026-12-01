@@ -33,6 +33,9 @@ final class DemoModeUITests: XCTestCase {
         }
         nothingAsked("untrusted pairing advice")
         app.identified("demo.menu").tap()
+        leave(app.identified("demo.leave"), confirm: false)
+        XCTAssertTrue(app.textFields["pair.code"].exists, "Cancel left the demo's pairing page")
+        app.identified("demo.menu").tap()
         leave(app.identified("demo.leave"))
         XCTAssertTrue(demo.waitForExistence(timeout: 20))
         XCTAssertTrue(demo.wait(for: \.isEnabled, toEqual: true, timeout: 15))
@@ -392,12 +395,15 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(prompt.waitForNonExistence(timeout: 10), "\(what): the demo's question window stayed open")
     }
 
-    @MainActor private func leave(_ button: XCUIElement) {
+    @MainActor private func leave(_ button: XCUIElement, confirm: Bool = true) {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "no Leave the Demo")
         button.tap()
-        let confirm = app.identified("demo.leave.confirm")
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation to leave")
-        confirm.tap()
+        let prompt = app.windows["demo.leave.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5), "no confirmation to leave")
+        let answer = prompt.buttons[confirm ? "Leave the Demo" : "Cancel"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        answer.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10), "the leave confirmation window stayed open")
     }
 
     /// iOS asked nothing (Photos, Local Network, notifications): the demo needs none of it.
