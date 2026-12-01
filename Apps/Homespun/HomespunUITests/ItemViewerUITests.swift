@@ -455,7 +455,8 @@ final class ItemViewerUITests: XCTestCase {
 
     /// A Details row, read as one element: its title, then its detail.
     @MainActor private func row(_ app: XCUIApplication, _ start: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        app.descendants(matching: .any)["details.list"].descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
     }
 
     @MainActor private func waitFor(_ element: XCUIElement, label: String? = nil, prefix: String? = nil,

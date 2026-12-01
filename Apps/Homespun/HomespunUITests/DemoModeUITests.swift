@@ -381,12 +381,15 @@ final class DemoModeUITests: XCTestCase {
 
     /// The demo's stand-in for iOS's question before deleting: it says nothing is deleted. Delete.
     @MainActor private func answerDemoQuestion(_ what: String) {
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 60), "\(what): no question before deleting")
+        let prompt = app.windows["demo.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 60), "\(what): no question before deleting")
+        let alert = prompt.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(what): no alert in the demo's question window")
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nothing is deleted'")).firstMatch.exists,
                       "\(what): the question doesn't say it's pretend")
         attach("Question: \(what)")
         alert.buttons["Delete"].tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10), "\(what): the demo's question window stayed open")
     }
 
     @MainActor private func leave(_ button: XCUIElement) {

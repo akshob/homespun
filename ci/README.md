@@ -221,6 +221,9 @@ leaving the Library, so foregrounding or changing tabs cannot hide an inset jump
 Demo cancellation checks use Debug-only `-holdDemoPreparation`: the first preparation stays on its
 loading page until cancelled, even if media finishes during an accessibility snapshot. A retry in
 the same process runs normally, so these checks still verify media reuse and successful entry.
+Details row queries stay inside `details.list`, rather than searching labels across hidden tabs.
+Demo deletion questions use the `demo.prompt` window; it remains alive until UIKit finishes
+dismissing its alert, and the test checks that the window disappears before continuing.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS

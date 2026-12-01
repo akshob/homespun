@@ -355,9 +355,14 @@ enum DemoPrompt {
     static func cancel() { finish(false) }
 
     private static func finish(_ allowed: Bool) {
-        let pending = answer
+        guard let pending = answer else { return }
         answer = nil
-        pending?(allowed)
+        if let presenter = window?.rootViewController, presenter.presentedViewController != nil {
+            // Keep the key window alive until UIKit has removed the alert and its accessibility tree.
+            presenter.dismiss(animated: true) { pending(allowed) }
+        } else {
+            pending(allowed)
+        }
     }
 
     static func ask(_ question: DemoLibrary.Question) async -> Bool {
@@ -366,9 +371,11 @@ enum DemoPrompt {
             .compactMap({ $0 as? UIWindowScene }).first else { return false }
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
+        window.accessibilityIdentifier = "demo.prompt"
         window.windowLevel = .alert + 1
         window.backgroundColor = .clear
         window.rootViewController = UIViewController()
+        window.rootViewController?.view.accessibilityViewIsModal = true
         window.makeKeyAndVisible()
         Self.window = window
         let allowed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
