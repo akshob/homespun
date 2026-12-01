@@ -186,6 +186,12 @@ attribution. Reporting is coalesced while measuring, with file writes off the ma
 These counters and timings appear in `perf.monitor`.
 The native snapshot probe is created only when the monitor is enabled; hiding a disabled
 UIKit label is insufficient to keep it out of accessibility and breaks optional UI checks.
+The local harness waits for both one- and five-minute host load to fall below half the CPU
+count, for at most 15 minutes; otherwise it stops without measuring. This prevents a just-finished
+heavy unit suite from passing the quiet-host gate on its fast-decaying one-minute load alone.
+Host records include VM counters. Diagnostic `HOMESPUN_PERF_TRACE_OPTIONS` accepts an
+`xctrace --recording-options` JSON file for waiting-thread/context-switch capture; traced runs
+remain excluded from acceptance statistics.
 
 ## The scripts (`ci/`)
 

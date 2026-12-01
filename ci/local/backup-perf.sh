@@ -19,6 +19,7 @@ record_host() {
         date -u
         sysctl -n vm.loadavg
         top -l 1 -o cpu -n 12 -stats pid,command,cpu
+        vm_stat
         xcrun simctl list devices booted
     } > "$RESULT/host-$1.txt" 2>&1
 }
@@ -26,17 +27,19 @@ quiet_host() {
     local limit=${HOMESPUN_PERF_MAX_LOAD:-$(($(sysctl -n hw.ncpu) / 2))}
     local started=$SECONDS
     while true; do
-        local load=$(sysctl -n vm.loadavg | awk '{print $2}')
-        if awk -v load="$load" -v limit="$limit" 'BEGIN {exit !(load < limit)}' \
+        local -a loads
+        loads=($(sysctl -n vm.loadavg | awk '{print $2, $3}'))
+        if awk -v one="$loads[1]" -v five="$loads[2]" -v limit="$limit" \
+           'BEGIN {exit !(one < limit && five < limit)}' \
            && xcrun simctl list devices booted --json | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
 sys.exit(any(d["state"]=="Booted" and d["udid"]!=sys.argv[1]
              for group in devices.values() for d in group))
 ' "$SIM"; then return; fi
-        if (( SECONDS - started >= 600 )); then
-            print "PERF noisy host: load=$load, limit=$limit; see host records" >> "$RESULT/budgets.log"
-            return
+        if (( SECONDS - started >= 900 )); then
+            print "PERF noisy host: load1=$loads[1], load5=$loads[2], limit=$limit; see host records" >> "$RESULT/budgets.log"
+            return 2
         fi
         sleep 10
     done
@@ -193,7 +196,11 @@ trace_test() {
         print "$listener" > "$RESULT/trace-notify-$name-pid.txt"
         sleep 0.1
     fi
+    local -a options
+    options=()
+    [[ -z ${HOMESPUN_PERF_TRACE_OPTIONS:-} ]] || options=(--recording-options "$HOMESPUN_PERF_TRACE_OPTIONS")
     xcrun xctrace record --template 'Time Profiler' --device "$SIM" --attach "$pid" --time-limit "${seconds}s" \
+        "${options[@]}" \
         --notify-tracing-started "$notification" \
         --output "$RESULT/$name.trace" > "$RESULT/trace-$name.log" 2>&1 &
     local tracePID=$!
