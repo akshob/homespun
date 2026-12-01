@@ -191,6 +191,18 @@ struct GridChangeTests {
         #expect(!cell.isConfigured(for: scheduled, selecting: false, selected: false, serverName: "Home"))
     }
 
+    @Test(arguments: [false, true])
+    @MainActor func preparingSpinnerDoesNotChangeTheVisibleBackupState(working: Bool) throws {
+        let cell = GridCell(frame: .zero)
+        let state = gridCell("item", badge: working ? .working : .none)
+        cell.update(state: state, selecting: false, selected: false, serverName: "Home")
+        let spinner = try #require(cell.contentView.subviews.compactMap { $0 as? UIActivityIndicatorView }.first)
+        let before = (spinner.isAnimating, spinner.isHidden)
+        cell.prepareSpinner()
+        #expect(spinner.isAnimating == before.0 && spinner.isHidden == before.1)
+        #expect(cell.isConfigured(for: state, selecting: false, selected: false, serverName: "Home"))
+    }
+
     @Test func jobDiffOnlyIncludesChangedBadges() {
         var state = LibraryState(cells: [gridCell("a"), gridCell("b", badge: .working),
                                         gridCell("copy", badge: .originalOnPhone, original: "c")])

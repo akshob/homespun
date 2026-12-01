@@ -104,6 +104,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
     private var openedPosition: Int?
     private var lastZoomSource: Int?
     private var pendingOpen: (id: String, details: Bool)?
+    private var statusPreparation: Task<Void, Never>?
 
     init(library: LibraryModel, selection: GridSelection, counts: SectionCounts, store: GridStore, input: GridInput,
          actions: GridActions, accessoryInset: CGFloat) {
@@ -156,6 +157,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (self: GridController, _) in
             self.view.setNeedsLayout()
             self.refreshVisible()
+            self.prepareStatusAppearance()
             // The notice's text size reaches SwiftUI a moment later: measured again then.
             DispatchQueue.main.async {
                 self.noticeMeasured = nil
@@ -179,6 +181,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
         if parent == nil {
+            statusPreparation?.cancel()
             behindProbe?.stop()
             presentedViewer?.presentingViewController?.dismiss(animated: false)
         }
@@ -193,10 +196,12 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isFront = false
+        statusPreparation?.cancel()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        prepareStatusAppearance()
         let updateBars = !appeared || resizeAnchor != nil
         isFront = true
         lastInsets = collectionView.adjustedContentInset
@@ -212,6 +217,25 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
             let offset = collectionView.contentOffset
             collectionView.contentOffset = CGPoint(x: offset.x, y: offset.y - 1)
             collectionView.contentOffset = offset
+        }
+    }
+
+    private func prepareStatusAppearance() {
+        statusPreparation?.cancel()
+        let offset = collectionView.contentOffset
+        statusPreparation = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let self else { return }
+            let isIdle = {
+                self.isFront && self.presentedViewer == nil && !self.tracking && !self.animatingScroll
+                    && self.collectionView.contentOffset == offset && !Task.isCancelled
+            }
+            await GridStyle.prepareStatusBadges(traits: self.traitCollection, isIdle: isIdle)
+            for case let cell as GridCell in self.collectionView.visibleCells where cell.needsSpinnerPreparation {
+                guard isIdle() else { return }
+                cell.prepareSpinner()
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            }
         }
     }
 
@@ -398,7 +422,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         for id in ids {
             guard library.state.cell(id) != nil, let position = data.positions[id],
                   let cell = collectionView.cellForItem(at: indexPath(of: position)) as? GridCell else { continue }
-            update(cell, position: position)
+            update(cell, position: position, animateBadge: false)
         }
     }
 
@@ -623,13 +647,13 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         update(cell, position: position)
     }
 
-    private func update(_ cell: GridCell, position: Int) {
+    private func update(_ cell: GridCell, position: Int, animateBadge: Bool = true) {
         let initial = data.cells[position]
         let state = library.state.cell(initial.id) ?? initial
         let selecting = selection.active, selected = selecting && selection.ids.contains(initial.id)
         guard !cell.isConfigured(for: state, selecting: selecting, selected: selected, serverName: input.serverName) else { return }
         RenderProbe.count("grid.configs")
-        cell.update(state: state, selecting: selecting, selected: selected, serverName: input.serverName)
+        cell.update(state: state, selecting: selecting, selected: selected, serverName: input.serverName, animateBadge: animateBadge)
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
@@ -703,6 +727,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         if let cell = cell as? GridCell, let position = position(indexPath) {
             cell.imageWillDisplay()
             update(cell, position: position)
+            if cell.needsSpinnerPreparation { prepareStatusAppearance() }
         }
     }
 
@@ -902,6 +927,7 @@ final class GridController: UIViewController, UICollectionViewDataSource, UIColl
         }
         _ = currentPlace()
         publishProbe()
+        prepareStatusAppearance()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
