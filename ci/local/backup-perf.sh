@@ -12,7 +12,7 @@ RESULT=$BASE/results/perf-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$RESULT" "$DD"
 cd "$ROOT/Apps/Homespun"
 SIM=""; SERVER=""; OWNS_DATA=0
-TRACEWATCH=""; PAGINGWATCH=""; TRACE_READY=""
+TRACEWATCH=""; PAGINGWATCH=""; SCROLLWATCH=""; AUTOPAGEWATCH=""; TRACE_READY=""
 DATA=$BASE/servers/8899
 record_host() {
     {
@@ -47,6 +47,8 @@ cleanup() {
     set +e
     [[ -n $TRACEWATCH ]] && kill "$TRACEWATCH" 2>/dev/null
     [[ -n $PAGINGWATCH ]] && kill "$PAGINGWATCH" 2>/dev/null
+    [[ -n $SCROLLWATCH ]] && kill "$SCROLLWATCH" 2>/dev/null
+    [[ -n $AUTOPAGEWATCH ]] && kill "$AUTOPAGEWATCH" 2>/dev/null
     for record in "$RESULT"/trace-*-pid.txt(N); do
         local pid=$(cat "$record")
         kill "$pid" 2>/dev/null
@@ -230,6 +232,12 @@ if [[ ${HOMESPUN_PERF_TRACE:-0} == 1 ]]; then
     if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test03OpenItemsAndPage ]]; then
         trace_test paging test03OpenItemsAndPage "Press Application 'com.apple.springboard'" 30 & PAGINGWATCH=$!
     fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test10AutoscrollTheLibrary ]]; then
+        trace_test autoscroll test10AutoscrollTheLibrary 'Waiting 10.0s for "perf.monitor"' 40 & SCROLLWATCH=$!
+    fi
+    if [[ -z ${HOMESPUN_PERF_TEST:-} || ${HOMESPUN_PERF_TEST:-} == test13AutopageItems ]]; then
+        trace_test autopage test13AutopageItems 'Waiting 10.0s for "perf.monitor"' 30 & AUTOPAGEWATCH=$!
+    fi
 fi
 code=0
 SELECTOR=HomespunUITests/PerformanceUITests
@@ -246,4 +254,6 @@ grep -E 'PERF |Test Case.*(passed|failed|skipped)' "$RESULT/ui.log" >> "$RESULT/
 cat "$RESULT/launch.log" "$RESULT/budgets.log"
 [[ -n $TRACEWATCH ]] && { wait "$TRACEWATCH" || true; TRACEWATCH=""; }
 [[ -n $PAGINGWATCH ]] && { wait "$PAGINGWATCH" || true; PAGINGWATCH=""; }
+[[ -n $SCROLLWATCH ]] && { wait "$SCROLLWATCH" || true; SCROLLWATCH=""; }
+[[ -n $AUTOPAGEWATCH ]] && { wait "$AUTOPAGEWATCH" || true; AUTOPAGEWATCH=""; }
 exit $code
