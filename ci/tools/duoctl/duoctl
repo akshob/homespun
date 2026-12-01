@@ -28,7 +28,7 @@ SETTLE_SECONDS = 0.6
 # and open, so every hinge change is a short sweep, like Device Hub's slider.
 MIN_SWEEP_SECONDS = 0.4
 SCREEN_SWITCH_TIMEOUT = 8
-LAST_CALL_SECONDS = 0
+CALL_LATENCY = 0
 HINGE_STEPS = (25, 60, 120, 155)
 COVER_MAX_DEGREES = 30
 INNER_MIN_DEGREES = 120
@@ -65,7 +65,7 @@ def check_request():
 
 
 def run(args, check=True, capture=True, timeout=30, retries=0):
-    global LAST_CALL_SECONDS
+    global CALL_LATENCY
     for attempt in range(retries + 1):
         check_request()
         deadline = os.environ.get("DUOCTL_DEADLINE")
@@ -85,7 +85,7 @@ def run(args, check=True, capture=True, timeout=30, retries=0):
             error = failure
         finally:
             elapsed = time.monotonic() - started
-            LAST_CALL_SECONDS = elapsed
+            CALL_LATENCY = max(CALL_LATENCY, elapsed)
             if elapsed > 5:
                 print(f"duoctl: call {elapsed:.1f} s: {' '.join(args)}", file=sys.stderr)
         if attempt == retries:
@@ -239,6 +239,7 @@ def unknown_hinge(mark):
 
 
 def sweep_hinge(udid, degrees, duration):
+    global CALL_LATENCY
     current = hinge_angle(udid)
     if current is None:
         raise DuoError("cannot read the hinge angle safely; re-seat required")
@@ -248,10 +249,11 @@ def sweep_hinge(udid, degrees, duration):
     segment = max(0.3, duration / len(points))
     for point in points:
         check_request()
-        slow = LAST_CALL_SECONDS > 3
+        slow = CALL_LATENCY > 3
         if slow:
             event("backoff")
-            time.sleep(min(5, LAST_CALL_SECONDS))
+            time.sleep(min(5, CALL_LATENCY))
+        CALL_LATENCY = 0
         unknown_hinge(True)
         helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
         current = hinge_angle(udid)
@@ -264,7 +266,7 @@ def sweep_hinge(udid, degrees, duration):
 
 def wait_for_screen(udid, degrees, timeout=None):
     expected = expected_screen(degrees)
-    deadline = time.monotonic() + (timeout or min(20, SCREEN_SWITCH_TIMEOUT + LAST_CALL_SECONDS * 2))
+    deadline = time.monotonic() + (timeout or min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2))
     while True:
         check_request()
         display = find_active_display(udid)

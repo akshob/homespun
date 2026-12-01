@@ -81,7 +81,7 @@ class DisplayTransitionTests(unittest.TestCase):
             mocked = patch.object(target, name, side_effect=effect)
             mocked.start()
             self.addCleanup(mocked.stop)
-        duoctl.LAST_CALL_SECONDS = 0
+        duoctl.CALL_LATENCY = 0
 
     def sleep(self, seconds):
         self.clock += seconds
@@ -134,12 +134,37 @@ class DisplayTransitionTests(unittest.TestCase):
         helper.assert_not_called()
 
     def test_slow_calls_back_off_and_lengthen_subsequent_segments(self):
-        duoctl.LAST_CALL_SECONDS = 4
+        duoctl.CALL_LATENCY = 4
+        original = self.helper
+        def slow_helper(*args):
+            original(*args)
+            duoctl.CALL_LATENCY = 4
         with patch.object(duoctl, "event") as event:
-            duoctl.set_hinge("synthetic", 180)
+            with patch.object(duoctl, "helper", side_effect=slow_helper):
+                duoctl.set_hinge("synthetic", 180)
         self.assertEqual(self.clock, 20)
         self.assertEqual(event.call_count, 5)
         self.assertTrue(all(call[3] >= 2 for call in self.calls if call[0] == "sweep"))
+
+    def test_fast_readback_does_not_hide_a_slow_sweep(self):
+        original = self.helper
+        def one_slow_helper(*args):
+            original(*args)
+            duoctl.CALL_LATENCY = 4 if self.angle == 25 else 0
+        with patch.object(duoctl, "helper", side_effect=one_slow_helper), patch.object(duoctl, "event") as event:
+            duoctl.set_hinge("synthetic", 180)
+        sweeps = [call for call in self.calls if call[0] == "sweep"]
+        self.assertEqual(sweeps[1][3], 2)
+        self.assertEqual(sweeps[2][3], duoctl.MIN_SWEEP_SECONDS)
+        event.assert_called_once_with("backoff")
+
+    def test_fast_external_reads_preserve_peak_latency_until_the_next_segment(self):
+        result = subprocess.CompletedProcess(["synthetic"], 0, "ok", "")
+        with patch.object(duoctl.time, "monotonic", side_effect=[0, 4, 4, 4.1]), \
+             patch.object(duoctl.subprocess, "run", return_value=result):
+            duoctl.run(["slow-sweep"])
+            duoctl.run(["fast-readback"])
+        self.assertEqual(duoctl.CALL_LATENCY, 4)
 
     def test_reseat_goes_fully_closed_then_opens_slowly(self):
         self.angle = 155
