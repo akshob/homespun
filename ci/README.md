@@ -296,7 +296,7 @@ reboot retry, telemetry and cleanup have separate stamps. Duo pose logs include 
 request time and each tool call's start/end; these overlap test time, not simulator setup.
 Pose requests carry a UUID. The host atomically claims each request and returns that UUID's explicit
 success or failure; disappearance of a request file is not success. Late completions cannot acknowledge
-or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 180 seconds
+or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 480 seconds
 and waits for the previous claim to clear before submitting another. Abandoned requests are cancelled
 and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
 120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
@@ -315,7 +315,9 @@ Initial opening gets
 two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
 display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.
 Duo recovery events (`duo.hinge-retry`, `call-timeout`, `rotate-retry`, `open-retry`, `reboot`,
-`cancelled`, `request-timeout`, all with the `duo.` prefix) are in each lane's timing TSV and counted
+`cancelled`, `request-timeout`, `backoff`, `reseat`, `recover`, `stuck`, `stuck-fast`,
+`sweep-finish`, `sweep-finished`, `midrun-reboot`, `rerun`, `diagnostics`, `readback-retry`,
+all with the `duo.` prefix) are in each lane's timing TSV and counted
 in the summary's **Duo recoveries** table, including zeros. Retries remain visible even when the lane passes.
 The output filter is line-buffered, so test lines and first/last-test stamps arrive live.
 
