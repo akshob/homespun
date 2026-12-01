@@ -450,12 +450,17 @@ final class DuoLayoutUITests: XCTestCase {
         app.openTab("Library")
         let grid = app.descendants(matching: .any)["grid"]
         XCTAssertTrue(grid.waitForExistence(timeout: 10), file: file, line: line)
-        checkLibrarySpan(app, pose: pose, file: file, line: line)
         sleep(1)
         XCTAssertGreaterThan(app.gridItems().allElementsBoundByIndex.filter { app.isOnScreen($0) }.count, 0,
                              "\(pose): the grid is blank", file: file, line: line)
         // Full rows are with the newest (a month each); photos still being added can leave the grid short of them.
-        for _ in 0..<4 where app.gridRow().count < columns { grid.swipeUp(); sleep(1) }
+        for _ in 0..<4 where app.gridRow().count < columns {
+            grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)),
+                       withVelocity: .slow, thenHoldForDuration: 0)
+            sleep(1)
+        }
+        checkLibrarySpan(app, pose: pose, file: file, line: line)
         attach(app, "\(pose), Library")
         let row = app.gridRow().map(\.frame)
         XCTAssertEqual(row.count, columns, "\(pose): \(row)", file: file, line: line)
