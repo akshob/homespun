@@ -191,6 +191,18 @@ struct GridChangeTests {
         #expect(!cell.isConfigured(for: scheduled, selecting: false, selected: false, serverName: "Home"))
     }
 
+    @Test(arguments: [false, true])
+    @MainActor func preparingSpinnerDoesNotChangeTheVisibleBackupState(working: Bool) throws {
+        let cell = GridCell(frame: .zero)
+        let state = gridCell("item", badge: working ? .working : .none)
+        cell.update(state: state, selecting: false, selected: false, serverName: "Home")
+        let spinner = try #require(cell.contentView.subviews.compactMap { $0 as? UIActivityIndicatorView }.first)
+        let before = (spinner.isAnimating, spinner.isHidden)
+        cell.prepareSpinner()
+        #expect(spinner.isAnimating == before.0 && spinner.isHidden == before.1)
+        #expect(cell.isConfigured(for: state, selecting: false, selected: false, serverName: "Home"))
+    }
+
     @Test func jobDiffOnlyIncludesChangedBadges() {
         var state = LibraryState(cells: [gridCell("a"), gridCell("b", badge: .working),
                                         gridCell("copy", badge: .originalOnPhone, original: "c")])
@@ -258,7 +270,7 @@ struct GridChangeTests {
         let published = LibraryState(library: ["original", "new-copy", "unowned-copy"], ledger: ["original": entry],
             album: ["new-copy", "unowned-copy"], job: [:], pendingImports: ["new-copy"])
         #expect(published.cells.map(\.id) == ["new-copy", "unowned-copy"])
-        #expect(GridChange.replacements(from: gridData(pending.cells), to: gridData(published.cells)) == [0])
+        #expect(GridChange.replacements(from: gridData(Array(pending.cells)), to: gridData(Array(published.cells))) == [0])
     }
 
     @Test func replacementsRequireSamePhotoAndShape() {
@@ -292,13 +304,117 @@ struct GridChangeTests {
     @Test @MainActor func equalCountsDoNotNotifyHeaders() {
         let counts = SectionCounts()
         let data = gridData([gridCell("a")])
-        counts.update(data)
+        counts.apply(.init(from: counts.snapshot, to: data))
         let version = counts.version
-        counts.update(data)
+        counts.apply(.init(from: counts.snapshot, to: data))
         #expect(counts.version == version)
-        counts.update(gridData([gridCell("a", badge: .copyLater)]))
+        counts.apply(.init(from: counts.snapshot, to: gridData([gridCell("a", badge: .copyLater)])))
         #expect(counts.version == version + 1)
         #expect(counts.changedSections == [0])
+    }
+
+    @Test @MainActor func incrementalCountsHandleRevertedBadgesAndRestoreSelectionRules() {
+        let counts = SectionCounts()
+        var state = LibraryState(cells: [gridCell("item")])
+        func apply(_ filter: LibraryState.Filter = .all) {
+            let data = GridData(state: state, filter: filter, media: nil, months: [:])
+            counts.apply(.init(from: counts.snapshot, to: data))
+        }
+        apply()
+        state.apply(job: ["item": .working("Uploading")])
+        apply()
+        #expect(counts.selectable.isEmpty)
+        let version = counts.version
+        state.apply(job: ["item": .waiting])
+        apply()
+        #expect(counts.version == version)
+        state.apply(job: ["item": nil])
+        apply()
+        #expect(counts.selectable == ["item"])
+
+        state = LibraryState(cells: [gridCell("copy", badge: .backedUp)])
+        apply()
+        #expect(counts.selectable.isEmpty)
+        apply(.atHome)
+        #expect(counts.selectable == ["copy"])
+    }
+
+    @Test @MainActor func sectionDeltasMatchTheFullDiffAcrossSelectionAndStructureChanges() async {
+        let counts = SectionCounts()
+        var seed: UInt64 = 43
+        var cells = (0..<1_024).map { gridCell("item-\($0)") }
+        let months = Dictionary(uniqueKeysWithValues: cells.enumerated().map { ($0.element.id, $0.offset / 37) })
+        for step in 0..<24 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            let index = Int(seed % UInt64(cells.count))
+            cells[index].badge = step.isMultiple(of: 2) ? .copyLater : .failed
+            if step.isMultiple(of: 3) { cells.remove(at: index) }
+            let data = gridData(cells, months: months), before = counts.snapshot
+            let open = Dictionary(data.sections.map { ($0.id, $0.open) }, uniquingKeysWith: { a, _ in a })
+            var expected = Set(before.open.keys).union(open.keys).filter { before.open[$0] != open[$0] }
+            for id in before.selectable.symmetricDifference(data.selectable) {
+                if let position = data.positions[id],
+                   let section = data.sections.first(where: { $0.range.contains(position) }) { expected.insert(section.id) }
+            }
+            let delta = await Task.detached { SectionCounts.Delta(from: before, to: data) }.value
+            counts.apply(delta)
+            #expect(counts.open == open && counts.selectable == data.selectable)
+            #expect(counts.takeChangedSections() == expected)
+        }
+    }
+
+    @Test func badgeChangesPreserveSharedSnapshotsAndNeverGrantRemoval() {
+        var state = LibraryState(cells: (0..<1_024).map { gridCell("item-\($0)") }
+            + [gridCell("copy", badge: .originalOnPhone, original: "original")])
+        let snapshot = state
+        let changes: [String: CompactJob.State?] = [
+            "item-255": .working("Uploading"), "item-256": .failed("Offline"),
+            "item-512": .processing("Making copy"), "copy": .failed("Must not override the ledger")]
+        state.apply(job: changes)
+        #expect(snapshot.cell("item-255")?.badge == Badge.none)
+        #expect(snapshot.cell("item-256")?.badge == Badge.none)
+        #expect(state.cell("item-255")?.badge == .working && state.cell("item-256")?.badge == .failed)
+        #expect(state.cells.map(\.canFree) == snapshot.cells.map(\.canFree))
+        #expect(state.cell("copy") == snapshot.cell("copy"))
+        for filter in LibraryState.Filter.allCases {
+            #expect(state.count(filter) == state.cells.filter { $0.matches(filter) }.count)
+        }
+    }
+
+    @Test @MainActor func jobGridUpdatesHaveImmediateAndCoalescedTrailingEdges() async throws {
+        var state = LibraryState(cells: [gridCell("item")]), applications = 0
+        let updates = JobGridUpdates { changes, compact in
+            applications += 1
+            state.apply(job: changes, compactInProgress: compact)
+        }
+        defer { updates.cancel() }
+        updates.submit(["item": .waiting], compactInProgress: [])
+        #expect(state.cell("item")?.badge == .waiting && applications == 1)
+        updates.submit(["item": .working("Uploading")], compactInProgress: [])
+        updates.submit(["item": .processing("Making copy")], compactInProgress: ["item"])
+        #expect(state.cell("item")?.badge == .waiting && applications == 1)
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(state.cell("item")?.badge == .processing && applications == 2)
+    }
+
+    @Test @MainActor func terminalGridUpdatesFlushEarlierBadgesInOrderAndCancellationDropsTheTail() async throws {
+        var state = LibraryState(cells: [gridCell("item")]), applications = 0
+        let updates = JobGridUpdates { changes, compact in
+            applications += 1
+            state.apply(job: changes, compactInProgress: compact)
+        }
+        updates.submit(["item": .waiting], compactInProgress: [])
+        updates.submit(["item": .working("Saving")], compactInProgress: ["item"])
+        updates.submit(["item": .saved(originalBytes: 100, compactBytes: 10)], compactInProgress: [])
+        #expect(state.cell("item")?.badge == .processing && !state.cells[0].canFree)
+        updates.submit(["item": .working("Later")], compactInProgress: [])
+        updates.cancel()
+        let before = applications
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(applications == before && state.cell("item")?.badge == .processing)
+        updates.submit(["item": nil], compactInProgress: [])
+        #expect(state.cell("item")?.badge == Badge.none)
+        updates.cancel()
     }
 
     @Test @MainActor func photosContentChangesAreSeparateFromBadgeAndStructureChanges() async {

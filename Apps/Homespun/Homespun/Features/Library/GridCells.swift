@@ -30,10 +30,12 @@ final class GridCell: UICollectionViewCell {
     private var configuredSelected = false
     private var configuredTraits: UITraitCollection?
     private var imageIsDisplayed = false
+    private var preparedSpinner = false
 
     /// Whether the cell has a picture yet (the performance tests count cells shown without one).
     var hasImage: Bool { imageView.image != nil }
     var image: UIImage? { imageView.image }
+    var needsSpinnerPreparation: Bool { !preparedSpinner }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -112,8 +114,18 @@ final class GridCell: UICollectionViewCell {
     func imageWillDisplay() { imageIsDisplayed = true }
     func imageDidEndDisplaying() { imageIsDisplayed = false }
 
+    /// Prepare UIKit's lazy animation images without committing a visible spinner.
+    func prepareSpinner() {
+        guard !preparedSpinner else { return }
+        preparedSpinner = true
+        guard state?.badge != .working else { return }
+        spinner.startAnimating()
+        spinner.layoutIfNeeded()
+        spinner.stopAnimating()
+    }
+
     /// The badge, selection and VoiceOver's words, from the item's current state.
-    func update(state: LibraryState.Cell, selecting: Bool, selected: Bool, serverName: String) {
+    func update(state: LibraryState.Cell, selecting: Bool, selected: Bool, serverName: String, animateBadge: Bool = true) {
         let working = self.state?.badge == .working || state.badge == .working
         let badgeChanged = self.state?.badge != state.badge && self.state?.id == state.id
         self.state = state
@@ -121,7 +133,7 @@ final class GridCell: UICollectionViewCell {
         configuredTraits = traitCollection
         let size: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 28 : 20
         let image = state.badge == .working ? GridStyle.halo(size: size) : GridStyle.badge(state.badge, size: size)
-        if badgeChanged, !working, badgeView.image != nil || image != nil {
+        if animateBadge, badgeChanged, !working, badgeView.image != nil || image != nil {
             UIView.transition(with: badgeView, duration: 0.2, options: .transitionCrossDissolve) { self.badgeView.image = image }
         } else if badgeView.image !== image {
             badgeView.image = image
@@ -371,6 +383,21 @@ enum GridStyle {
     static let shadowMargin: CGFloat = 4
 
     private static var badges: [String: UIImage] = [:]
+    private static var preparedSizes = Set<CGFloat>()
+
+    /// Resolve symbols while idle, not inside the first live badge update.
+    static func prepareStatusBadges(traits: UITraitCollection, isIdle: () -> Bool) async {
+        let size: CGFloat = traits.preferredContentSizeCategory.isAccessibilityCategory ? 28 : 20
+        guard !preparedSizes.contains(size), isIdle() else { return }
+        traits.performAsCurrent { _ = halo(size: size) }
+        for value: Badge in [.waiting, .kept, .processing, .failed, .copyLater, .backedUp,
+                             .originalOnPhone, .recovery, .compactCopy] {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard isIdle() else { return }
+            traits.performAsCurrent { _ = badge(value, size: size) }
+        }
+        preparedSizes.insert(size)
+    }
 
     private static func cached(_ key: String, _ draw: () -> UIImage?) -> UIImage? {
         if let image = badges[key] { return image }

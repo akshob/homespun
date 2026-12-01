@@ -132,86 +132,90 @@ struct ItemViewer: View {
 
     // MARK: Toolbar
 
+    // Keep native items and their button types stable when paging changes the available actions.
     @ToolbarContentBuilder private func toolbar(_ cell: LibraryState.Cell?, isVideo: Bool) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
+        let canCompare = cell.map { ItemAction.canCompare($0, immich: immich) } ?? false
+        let hasAction = cell.map { ItemAction.for($0) != .none || ItemAction.canRestore($0, immich: immich) } ?? false
+        ToolbarItem(id: "item.close", placement: .topBarLeading) {
             Button("Back", systemImage: "chevron.backward") { state.close() }
                 .tint(.white)
                 .accessibilityIdentifier("item.close")
         }
-        ToolbarItem(placement: .bottomBar) {
+        ToolbarItem(id: "item.details", placement: .bottomBar) {
             Button("Details", systemImage: "info.circle") { state.details = shown }
                 .tint(.white)
                 .disabled(cell == nil)
                 .accessibilityIdentifier("item.details")
         }
-        if let cell, ItemAction.canCompare(cell, immich: immich) {
-            ToolbarItem(placement: .bottomBar) {
-                Button("Compare", systemImage: "rectangle.split.2x1") {
+        ToolbarItem(id: "item.compare", placement: .bottomBar) {
+            Button("Compare", systemImage: "rectangle.split.2x1") {
+                if let cell = self.cell(shown), ItemAction.canCompare(cell, immich: immich) {
                     model.library.journey.used(.compare)
                     comparing = cell.id
                 }
-                .tint(.white)
-                .accessibilityIdentifier("item.compare")
-                .popoverTip(showsTips ? CompareTip() : nil)
             }
+            .tint(.white)
+            .accessibilityIdentifier("item.compare")
+            .popoverTip(showsTips && canCompare ? CompareTip() : nil)
         }
-        if isVideo {
-            ToolbarItem(placement: .bottomBar) {
-                Button(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
-                    playback.toggle()
-                }
-                .tint(.white)
-                .disabled(playback.status != .ready)
-                .accessibilityIdentifier("item.play")
+        .itemViewerHidden(!canCompare)
+        ToolbarItem(id: "item.play", placement: .bottomBar) {
+            Button(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
+                if model.library.library.item(shown)?.itemKind == .video { playback.toggle() }
             }
+            .tint(.white)
+            .disabled(playback.status != .ready)
+            .accessibilityIdentifier("item.play")
         }
+        .itemViewerHidden(!isVideo)
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        if let cell, ItemAction.for(cell) != .none || ItemAction.canRestore(cell, immich: immich) {
-            ToolbarItem(placement: .bottomBar) { action(cell) }
+        ToolbarItem(id: "item.action", placement: .bottomBar) {
+            action(cell)
         }
+        .itemViewerHidden(!hasAction)
     }
 
-    @ViewBuilder private func action(_ cell: LibraryState.Cell) -> some View {
+    private func action(_ cell: LibraryState.Cell?) -> some View {
         let blocked = model.library.backUpBlockedReason
-        switch ItemAction.for(cell) {
-        case .freeUp(let original):
-            Button { freeUp([original]) } label: {
-                TitleAndIcon(title: "Free Up Space", systemImage: "iphone")
-            }
-            .buttonStyle(.glassProminent).tint(Theme.accent)
-            .accessibilityHint(model.settings.isDemo
-                               ? "Removes this original from the demo. Its compact copy stays. Nothing is deleted."
-                               : "Removes this original from this iPhone. Its compact copy stays. Recently Deleted keeps it for 30 days.")
-            .accessibilityIdentifier("item.action")
-        case .backUp, .tryAgain:
-            let again = ItemAction.for(cell) == .tryAgain
-            Button { model.library.backUp([cell.id]) } label: {
-                TitleAndIcon(title: again ? "Try Again" : "Back Up", systemImage: again ? "arrow.clockwise" : "arrow.up.circle")
-            }
-            .buttonStyle(.glassProminent).tint(Theme.accent)
-            .disabled(blocked != nil)
-            .accessibilityHint(blocked ?? "Copies the original to \(server). Nothing is removed from this iPhone.")
-            .accessibilityIdentifier("item.action")
-        case .compactNow:
-            Button { model.library.backUp([cell.id]) } label: {
-                TitleAndIcon(title: "Make Compact Copy", systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-            .buttonStyle(.glassProminent).tint(Theme.accent)
-            .disabled(blocked != nil)
-            .accessibilityHint(blocked ?? "Makes its compact copy now instead of waiting. Nothing is removed from this iPhone.")
-            .accessibilityIdentifier("item.action")
-        case .none:
-            if ItemAction.canRestore(cell, immich: immich) {
-                Button { restoring = true } label: {
-                    TitleAndIcon(title: "Restore Original", systemImage: "arrow.uturn.backward.circle")
-                }
-                .buttonStyle(.glassProminent).tint(Theme.accent)
-                .accessibilityHint(model.settings.isDemo
-                                   ? "Brings the full-size original back from \(server) and deletes this compact copy from the demo. You're asked first."
-                                   : "Brings the full-size original back from \(server) and deletes this compact copy. iOS asks first.")
-                .accessibilityIdentifier("item.action")
-            }
+        let kind = cell.map { ItemAction.for($0) } ?? .none
+        let canRestore = cell.map { ItemAction.canRestore($0, immich: immich) } ?? false
+        let backingUp = kind == .backUp || kind == .tryAgain || kind == .compactNow
+        let (title, symbol): (String, String) = switch kind {
+        case .freeUp: ("Free Up Space", "iphone")
+        case .backUp: ("Back Up", "arrow.up.circle")
+        case .tryAgain: ("Try Again", "arrow.clockwise")
+        case .compactNow: ("Make Compact Copy", "arrow.down.right.and.arrow.up.left")
+        case .none: canRestore ? ("Restore Original", "arrow.uturn.backward.circle") : ("Back Up", "arrow.up.circle")
         }
+        let hint: String = switch kind {
+        case .freeUp:
+            model.settings.isDemo
+                ? "Removes this original from the demo. Its compact copy stays. Nothing is deleted."
+                : "Removes this original from this iPhone. Its compact copy stays. Recently Deleted keeps it for 30 days."
+        case .backUp, .tryAgain:
+            blocked ?? "Copies the original to \(server). Nothing is removed from this iPhone."
+        case .compactNow:
+            blocked ?? "Makes its compact copy now instead of waiting. Nothing is removed from this iPhone."
+        case .none:
+            model.settings.isDemo
+                ? "Brings the full-size original back from \(server) and deletes this compact copy from the demo. You're asked first."
+                : "Brings the full-size original back from \(server) and deletes this compact copy. iOS asks first."
+        }
+        return Button {
+            guard let cell = self.cell(shown) else { return }
+            switch ItemAction.for(cell) {
+            case .freeUp(let original): freeUp([original])
+            case .backUp, .tryAgain, .compactNow: model.library.backUp([cell.id])
+            case .none:
+                if ItemAction.canRestore(cell, immich: immich) { restoring = true }
+            }
+        } label: {
+            TitleAndIcon(title: title, systemImage: symbol)
+        }
+        .buttonStyle(.glassProminent).tint(Theme.accent)
+        .disabled((kind == .none && !canRestore) || (backingUp && blocked != nil))
+        .accessibilityHint(hint)
+        .accessibilityIdentifier("item.action")
     }
 
     // MARK: Job state
@@ -247,6 +251,13 @@ struct ItemViewer: View {
         }
     }
     #endif
+}
+
+private extension ToolbarContent {
+    @ToolbarContentBuilder func itemViewerHidden(_ hidden: Bool) -> some ToolbarContent {
+        if #available(iOS 26.4, *) { self.hidden(hidden) }
+        else if !hidden { self }
+    }
 }
 
 /// Details beside the photo on the open iPhone Duo (the photo narrows to make room), a
