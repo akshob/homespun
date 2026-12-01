@@ -140,6 +140,8 @@ rerun_duo_stuck_tests() {
     local ONLY=$tests RESULT="$RESULTS/$NAME-rerun.xcresult" LOG="$RESULTS/$NAME-rerun.log"
     stamp duo.rerun
     run_tests || return 1
+    require_test_environment "$LOG" || return 1
+    require_selected_tests_ran "$LOG" "$ONLY" /dev/null || return 1
     (( other == 0 ))
 }
 

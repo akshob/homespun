@@ -487,6 +487,8 @@ stamp() {{ echo "$1" >> "$TRACE"; }}
 reboot_duo_simulator() {{ echo reboot >> "$TRACE"; }}
 prepare_duo_simulator() {{ echo "prepare $DUO_REBOOTED" >> "$TRACE"; }}
 run_tests() {{ echo "tests $ONLY $RESULT" >> "$TRACE"; }}
+require_test_environment() {{ echo "environment $1" >> "$TRACE"; }}
+require_selected_tests_ran() {{ echo "selected $2" >> "$TRACE"; }}
 rerun_duo_stuck_tests || exit 1
 touch "$POSEFILE.stuck"
 if rerun_duo_stuck_tests; then exit 2; fi
@@ -499,6 +501,8 @@ if rerun_duo_stuck_tests; then exit 2; fi
         self.assertIn("synthetic-rerun.xcresult", trace)
         self.assertIn("duo.midrun-reboot", trace)
         self.assertIn("duo.rerun", trace)
+        self.assertIn("environment " + self.folder.name + "/synthetic-rerun.log", trace)
+        self.assertIn("selected HomespunUITests/Synthetic/testStuck", trace)
 
     def test_abandoned_unclaimed_request_discards_cancel_marker_and_late_result(self):
         marker = Path(str(self.request) + "." + self.token + ".cancel")
