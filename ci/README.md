@@ -261,8 +261,9 @@ oldest-item selection reveals clipped cells and taps their centres: the native h
 cell underneath navigation chrome can land on a toolbar control instead.
 Edge-to-edge checks first scroll to a full fixture row; a sparse capture month need not fill every column.
 Demo and redraw controls are queried by identifier, not the legacy Button role: current runtimes
-can report the same menu as a modern PopUpButton. Viewer identifier queries use indexed matches
-rather than lazy first-match traversal, including Back navigation and paging after Compare.
+can report the same menu as a modern PopUpButton. Viewer text and button identifiers use indexed
+matches without a legacy role filter or lazy first-match traversal, including Back navigation
+and paging after Compare.
 Assertions, gestures and element wait budgets are unchanged.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's

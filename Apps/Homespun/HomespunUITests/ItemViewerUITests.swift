@@ -26,7 +26,7 @@ final class ItemViewerUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(photos.count, 2, "needs two synthetic photos")
         let viewer = app.identified("item.viewer")
         let details = app.identified("details.list")
-        let back = app.buttons["item.close"], done = app.buttons["details.done"]
+        let back = app.identified("item.close"), done = app.identified("details.done")
         var index = 0
         XCTAssertTrue(open(photos.element(boundBy: index), app), "the photo didn't open")
 
@@ -42,7 +42,7 @@ final class ItemViewerUITests: XCTestCase {
         }
         func checkViewer(_ when: String) {
             require(viewer.exists && back.exists && back.isHittable, "\(when): no usable viewer Back")
-            require(app.staticTexts["item.state"].exists, "\(when): no viewer state")
+            require(app.identified("item.state").exists, "\(when): no viewer state")
             let page = app.shownPage()
             let deadline = Date().addingTimeInterval(10)
             while page.exists, page.value as? String == "Loading", Date() < deadline { usleep(200_000) }
@@ -183,7 +183,7 @@ final class ItemViewerUITests: XCTestCase {
         for recipe in ["Details page", "sheet top", "above the sheet", "short hold",
                        "list, medium", "list, large", "let go, medium", "let go, large"] {
             let shown = viewer.value as? String
-            app.buttons["item.details"].tap()
+            app.identified("item.details").tap()
             require(details.waitForExistence(timeout: 5), "\(recipe): no Details")
             let deadline = Date().addingTimeInterval(5)
             while details.exists, !detailsColumn(), !mediumSheet(), Date() < deadline { usleep(200_000) }
@@ -203,7 +203,7 @@ final class ItemViewerUITests: XCTestCase {
                 require(viewer.exists, "\(recipe): the viewer's drag closed the viewer")
                 if !details.exists {
                     checkViewer("\(recipe), Details closed")
-                    app.buttons["item.details"].tap()
+                    app.identified("item.details").tap()
                     require(details.waitForExistence(timeout: 5), "\(recipe): Details didn't open again")
                 }
             }
@@ -269,17 +269,17 @@ final class ItemViewerUITests: XCTestCase {
         // The older of the two opens; the item before it isn't backed up.
         let ready = app.gridItems("Ready to free up")
         XCTAssertTrue(ready.firstMatch.waitForExistence(timeout: 20), "nothing ready to free up")
-        let state = app.staticTexts["item.state"]
+        let state = app.identified("item.state")
         XCTAssertTrue(open(ready.element(boundBy: 0), app), "no state line")
         XCTAssertTrue(state.label.hasPrefix("Ready to free up · original on"), state.label)
-        XCTAssertTrue(app.buttons["item.action"].label.contains("Free Up Space"))
-        XCTAssertTrue(app.buttons["item.compare"].exists, "no Compare for a copy whose original is here")
+        XCTAssertTrue(app.identified("item.action").label.contains("Free Up Space"))
+        XCTAssertTrue(app.identified("item.compare").exists, "no Compare for a copy whose original is here")
         // Full screen, without the tabs, on every iPhone (the open Duo too).
         XCTAssertFalse(app.tabBars.buttons["Library"].isHittable, "the tab bar shows over the viewer")
         attach(app, "Viewer")
 
         // Details: where it is, and the sizes.
-        app.buttons["item.details"].tap()
+        app.identified("item.details").tap()
         XCTAssertTrue(row(app, "Original still on this iPhone").waitForExistence(timeout: 10))
         XCTAssertTrue(row(app, "Compact copy in Photos").exists)
         XCTAssertTrue(row(app, "Original on ").exists)
@@ -288,11 +288,11 @@ final class ItemViewerUITests: XCTestCase {
         XCTAssertTrue(sizes.waitForExistence(timeout: 10) || app.scrollTo(sizes), "no sizes")
         XCTAssertTrue(sizes.label.hasPrefix("Original, "), sizes.label)
         attach(app, "Details")
-        app.buttons["details.done"].tap()
+        app.identified("details.done").tap()
 
         // Compare: both versions, from this iPhone; the split line moves.
-        app.buttons["item.compare"].tap()
-        let original = app.staticTexts["compare.original"], compact = app.staticTexts["compare.compact"]
+        app.identified("item.compare").tap()
+        let original = app.identified("compare.original"), compact = app.identified("compare.compact")
         XCTAssertTrue(original.waitForExistence(timeout: 30), "the original didn't load")
         XCTAssertTrue(compact.waitForExistence(timeout: 30), "the compact copy didn't load")
         XCTAssertFalse(app.tab("Library").isHittable, "the tab bar is reachable through Compare")
@@ -316,8 +316,8 @@ final class ItemViewerUITests: XCTestCase {
         let viewer = app.identified("item.viewer")
         app.pageItem(older: true)
         XCTAssertTrue(waitFor(state, label: "Not backed up · only on this iPhone"), state.label)
-        XCTAssertTrue(app.buttons["item.action"].label.contains("Back Up"))
-        XCTAssertFalse(app.buttons["item.compare"].exists)
+        XCTAssertTrue(app.identified("item.action").label.contains("Back Up"))
+        XCTAssertFalse(app.identified("item.compare").exists)
         attach(app, "Swiped to an item not backed up")
         app.pageItem(older: false)
         XCTAssertTrue(waitFor(state, prefix: "Ready to free up"), state.label)
@@ -339,7 +339,7 @@ final class ItemViewerUITests: XCTestCase {
         app.buttons["Show Details"].tap()
         XCTAssertTrue(app.identified("details.list").waitForExistence(timeout: 5),
                       "Show Details didn't open the viewer's Details")
-        app.buttons["details.done"].tap()
+        app.identified("details.done").tap()
         app.goBack()
         XCTAssertTrue(library.waitForExistence(timeout: 0.2), "the tabs disappeared after Show Details")
         XCTAssertTrue(open(item, app))
@@ -355,11 +355,11 @@ final class ItemViewerUITests: XCTestCase {
         let app = launch()
         let ready = app.gridItems("Ready to free up").matching(NSPredicate(format: "label BEGINSWITH 'Photo'"))
         XCTAssertTrue(ready.firstMatch.waitForExistence(timeout: 20), "no photo ready to free up")
-        let state = app.staticTexts["item.state"]
+        let state = app.identified("item.state")
         XCTAssertTrue(open(ready.element(boundBy: ready.count - 1), app), "the item didn't open")
 
-        app.buttons["item.action"].tap()
-        let proceed = app.buttons["remove.confirm"]
+        app.identified("item.action").tap()
+        let proceed = app.identified("remove.confirm")
         XCTAssertTrue(proceed.waitForExistence(timeout: 10), "no Free Up Space sheet")
         // The first time it reads "They Look Right · Free Up 1 Original" (the copies are compared first).
         XCTAssertTrue(proceed.label.hasSuffix("Free Up 1 Original"), proceed.label)
@@ -370,27 +370,27 @@ final class ItemViewerUITests: XCTestCase {
         while Date() < deadline, !confirmation.contains(where: \.exists) { sleep(1) }
         guard let delete = confirmation.first(where: \.exists) else { return XCTFail("no deletion confirmation appeared") }
         delete.tap()
-        XCTAssertTrue(app.staticTexts["remove.summary"].waitForExistence(timeout: 60))
-        let done = app.buttons["remove.dismiss"]
+        XCTAssertTrue(app.identified("remove.summary").waitForExistence(timeout: 60))
+        let done = app.identified("remove.dismiss")
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
 
         // The same item now has its original only at home.
         XCTAssertTrue(waitFor(state, prefix: "Original at home · on"), state.label)
         // Its one action brings the original back (Restore Original).
-        XCTAssertTrue(app.buttons["item.action"].label.contains("Restore Original"), "no Restore Original for an item freed")
+        XCTAssertTrue(app.identified("item.action").label.contains("Restore Original"), "no Restore Original for an item freed")
         attach(app, "Viewer, original at home")
-        app.buttons["item.details"].tap()
+        app.identified("item.details").tap()
         XCTAssertTrue(row(app, "Not on this iPhone").waitForExistence(timeout: 10))
         attach(app, "Details, original at home")
-        app.buttons["details.done"].tap()
+        app.identified("details.done").tap()
 
-        app.buttons["item.compare"].tap()
-        let original = app.staticTexts["compare.original"]
+        app.identified("item.compare").tap()
+        let original = app.identified("compare.original")
         XCTAssertTrue(original.waitForExistence(timeout: 60), "the original didn't download")
         XCTAssertTrue(original.label.contains("from "), original.label)
-        XCTAssertTrue(app.staticTexts["compare.compact"].exists)
-        let facts = app.staticTexts["compare.originalFacts"]
+        XCTAssertTrue(app.identified("compare.compact").exists)
+        let facts = app.identified("compare.originalFacts")
         XCTAssertTrue(facts.label.contains("MB") || facts.label.contains("KB"), facts.label)
         attach(app, "Compare, original from the server")
         app.goBack(from: "Compare")
@@ -409,13 +409,13 @@ final class ItemViewerUITests: XCTestCase {
             XCTAssertTrue(open(atHome.element(boundBy: index), app), "the item didn't open")
             sleep(1)
             attach(app, "Review: viewer \(index)")
-            app.buttons["item.details"].tap()
+            app.identified("item.details").tap()
             XCTAssertTrue(row(app, "Compact copy in Photos").waitForExistence(timeout: 10))
             sleep(1)
             attach(app, "Review: details \(index)")
-            app.buttons["details.done"].tap()
-            app.buttons["item.compare"].tap()
-            let facts = app.staticTexts["compare.originalFacts"]
+            app.identified("details.done").tap()
+            app.identified("item.compare").tap()
+            let facts = app.identified("compare.originalFacts")
             XCTAssertTrue(facts.waitForExistence(timeout: 10))
             let downloaded = NSPredicate(format: "label CONTAINS 'MB' OR label CONTAINS 'kB'")
             expectation(for: downloaded, evaluatedWith: facts)
@@ -433,11 +433,11 @@ final class ItemViewerUITests: XCTestCase {
             XCTAssertTrue(item.firstMatch.waitForExistence(timeout: 20), "no \(demo) item")
             XCTAssertTrue(open(item.firstMatch, app), "the item didn't open")
             attach(app, "Review: viewer, \(demo)")
-            app.buttons["item.details"].tap()
+            app.identified("item.details").tap()
             XCTAssertTrue(app.identified("details.problem").waitForExistence(timeout: 10))
             if demo == "failed" {
-                XCTAssertTrue(app.buttons["details.tryAgain"].exists)
-                XCTAssertTrue(app.buttons["details.keep"].exists)
+                XCTAssertTrue(app.identified("details.tryAgain").exists)
+                XCTAssertTrue(app.identified("details.keep").exists)
             }
             attach(app, "Review: details, \(demo)")
         }
@@ -445,7 +445,7 @@ final class ItemViewerUITests: XCTestCase {
 
     /// Taps a grid item until its viewer opens: after a relaunch a tip can take the first tap.
     @MainActor private func open(_ item: XCUIElement, _ app: XCUIApplication) -> Bool {
-        let state = app.staticTexts["item.state"]
+        let state = app.identified("item.state")
         for _ in 0..<3 {
             // Clear of the status accessory and tab bar, which the newest items scroll under.
             app.reveal(item)
