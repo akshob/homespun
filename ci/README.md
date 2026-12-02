@@ -82,7 +82,9 @@ Keeping UI runs reliable on shared cloud machines:
   tried once more.
 - Duo hinge changes cross 25°, 60°, 120° and 155° separately, reading the hinge and display after
   each step. A delayed CoreMotion angle is polled before advancing, not used as the next sweep's
-  starting angle. Calls slower than three seconds trigger bounded back-off and slower sweeps.
+  starting angle. A remaining segment error of at most five degrees gets one counted corrective
+  sweep; the two-degree read-back tolerance is unchanged. Calls slower than three seconds trigger
+  bounded back-off and slower sweeps.
   A failed pose gets one full-close/reopen re-seat (at most four per lane). If still stuck, the
   test terminates the app, requests app-off recovery (at most twice per lane), and fails that
   attempt with `Duo simulator stuck:` so Xcode's single retry starts clean. Failed recovery
@@ -92,6 +94,8 @@ Keeping UI runs reliable on shared cloud machines:
   rerun of tests whose failures are **all** that stuck message. Mixed/product failures and
   unattributed runner failures still fail the lane. Original results, selected test IDs, first-stuck
   diagnostics and every counter remain in the artifacts and summary's **Duo recoveries** table.
+  If Xcode has not created its result database yet, boundary selection first requests the result
+  summary to index it; indexing failure cannot erase the original failures.
   `duoctl` exits with 2 for an inactive/unknown display handover; ordinary errors exit with 1.
   An active display that refuses the requested rotation remains an ordinary failure, not `stuck`.
 - Each run's test server must be its own: the port must be free first, and the server stopped and

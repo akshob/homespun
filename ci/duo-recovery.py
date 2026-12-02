@@ -15,7 +15,13 @@ STUCK = "Duo simulator stuck:"
 
 
 def select_failures(bundle):
-    with sqlite3.connect(f"file:{Path(bundle) / 'database.sqlite3'}?mode=ro", uri=True) as db:
+    database = Path(bundle) / "database.sqlite3"
+    if not database.is_file():
+        subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle)],
+                       stdout=subprocess.DEVNULL, check=True, timeout=120)
+        if not database.is_file():
+            raise RuntimeError("xcresulttool did not create the result database")
+    with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as db:
         cases = db.execute("SELECT rowid, identifierURL FROM TestCases").fetchall()
         selected, other = [], []
         for case, url in cases:

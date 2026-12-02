@@ -126,6 +126,40 @@ class DisplayTransitionTests(unittest.TestCase):
             duoctl.set_hinge("synthetic", 180)
         self.assertGreaterEqual(self.clock, 1)
 
+    def test_short_segment_residual_is_corrected_before_advancing(self):
+        self.angle = 180
+        original = self.helper
+        shortened = False
+
+        def short_segment(*args):
+            nonlocal shortened
+            original(*args)
+            if self.angle == 60 and not shortened:
+                self.angle = 62.8
+                shortened = True
+
+        with patch.object(duoctl, "helper", side_effect=short_segment), \
+             patch.object(duoctl, "event") as event:
+            duoctl.set_hinge("synthetic", 0)
+        sweeps = [call for call in self.calls if call[0] == "sweep"]
+        self.assertEqual([call[2] for call in sweeps], [155, 120, 60, 60, 25, 0])
+        self.assertEqual(sweeps[3][1], 62.8)
+        self.assertEqual(sum(call.args == ("hinge-retry",) for call in event.call_args_list), 1)
+
+    def test_failed_residual_correction_remains_bounded_and_stuck(self):
+        self.angle = 180
+        original = self.helper
+
+        def short_segment(*args):
+            original(*args)
+            if self.angle == 60:
+                self.angle = 62.8
+
+        with patch.object(duoctl, "helper", side_effect=short_segment):
+            with self.assertRaisesRegex(duoctl.DuoStuck, "hinge did not reach 60"):
+                duoctl.set_hinge("synthetic", 0)
+        self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [155, 120, 60, 60])
+
     def test_stuck_screen_fails_without_oscillating_in_the_handover_range(self):
         with patch.object(duoctl, "displays", return_value=[]):
             with self.assertRaisesRegex(duoctl.DuoError, "inner screen did not become active"):
@@ -573,6 +607,30 @@ class RecoverySelectionTests(unittest.TestCase):
         self.db.execute("INSERT INTO TestIssues VALUES (NULL, 'runner disconnected')")
         self.db.commit()
         self.assertTrue(recovery.select_failures(self.folder.name)["other_failures"])
+
+    def test_missing_result_database_is_indexed_before_readonly_selection(self):
+        self.case("testStuck", "Failure", ["Duo simulator stuck: folded"])
+        self.db.close()
+        database = Path(self.folder.name) / "database.sqlite3"
+        saved = database.with_name("not-yet-indexed.sqlite3")
+        database.rename(saved)
+
+        def index(*args, **kwargs):
+            saved.rename(database)
+            return subprocess.CompletedProcess(args[0], 0)
+
+        with patch.object(recovery.subprocess, "run", side_effect=index) as run:
+            result = recovery.select_failures(self.folder.name)
+        self.assertEqual(result, {"tests": ["HomespunUITests/Synthetic/testStuck"], "other_failures": False})
+        self.assertEqual(run.call_args.args[0][1:5], ["xcresulttool", "get", "test-results", "summary"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_indexing_without_a_database_fails_instead_of_masking_the_run(self):
+        self.db.close()
+        (Path(self.folder.name) / "database.sqlite3").unlink()
+        with patch.object(recovery.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            with self.assertRaisesRegex(RuntimeError, "did not create"):
+                recovery.select_failures(self.folder.name)
 
 @unittest.skipUnless(shutil.which("zsh"), "macOS pose watcher requires zsh")
 class ZshPoseRequestTests(PoseRequestTests):

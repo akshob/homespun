@@ -252,28 +252,36 @@ def sweep_hinge(udid, degrees, duration):
     points.append(degrees)
     segment = max(0.3, duration / len(points))
     for point in points:
-        check_request()
-        slow = CALL_LATENCY > 3
-        if slow:
-            event("backoff")
-            time.sleep(min(5, CALL_LATENCY))
-        CALL_LATENCY = 0
-        unknown_hinge(True)
-        helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
-        # CoreMotion can lag the HID helper's return; do not start another segment from a stale angle.
-        deadline = time.monotonic() + min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2)
-        while True:
+        for correction in range(2):
             check_request()
-            current = hinge_angle(udid)
-            display = find_active_display(udid)
-            print(f"duoctl: hinge readback {current}, screen="
-                  f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
-            if current is not None and abs(current - point) <= 2:
+            slow = CALL_LATENCY > 3
+            if slow:
+                event("backoff")
+                time.sleep(min(5, CALL_LATENCY))
+            CALL_LATENCY = 0
+            unknown_hinge(True)
+            helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
+            # CoreMotion can lag the HID helper's return; do not advance from a stale angle.
+            deadline = time.monotonic() + min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2)
+            reached = False
+            while True:
+                check_request()
+                current = hinge_angle(udid)
+                display = find_active_display(udid)
+                print(f"duoctl: hinge readback {current}, screen="
+                      f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
+                if current is not None and abs(current - point) <= 2:
+                    reached = True
+                    break
+                event("readback-retry")
+                if time.monotonic() >= deadline:
+                    if correction == 0 and current is not None and abs(current - point) <= 5:
+                        break
+                    raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
+                time.sleep(SETTLE_SECONDS)
+            if reached:
                 break
-            event("readback-retry")
-            if time.monotonic() >= deadline:
-                raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
-            time.sleep(SETTLE_SECONDS)
+            event("hinge-retry")
 
 
 def wait_for_screen(udid, degrees, timeout=None):
