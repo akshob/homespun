@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 import HomespunCore
-import HomespunMedia
+@testable import HomespunMedia
 import Testing
 @testable import HomespunServerKit
 
@@ -86,14 +86,28 @@ func hangingCompactionsAreCancelledWithoutPublishing(versioned: Bool, shutdown: 
 
 @Test(.timeLimit(.minutes(1)))
 func compactionDeadlineKillsAndJoinsABlockedProcess() async throws {
+    let cancellation = MediaProcessCancellation()
+    let process = Task {
+        try await withTaskCancellationHandler {
+            try await detached {
+                try cancellation.run {
+                    try MediaProcessCancellation.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["600"])
+                }
+            }
+        } onCancel: { cancellation.cancel() }
+    }
+    defer { process.cancel() }
+    // Measure cancellation of a running child, not Foundation launch/executor contention.
+    while cancellation.processID == nil { try await Task.sleep(for: .milliseconds(10)) }
     let start = ContinuousClock.now
     await #expect(throws: CompactionDeadline.Exceeded.self) {
         try await CompactionDeadline.run(for: .milliseconds(250)) {
-            try await detached {
-                try MediaProcessCancellation.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["600"])
-            }
+            try await withTaskCancellationHandler {
+                try await process.value
+            } onCancel: { process.cancel() }
         }
     }
+    #expect(cancellation.processID == nil)
     #expect(ContinuousClock.now - start < .seconds(5))
 }
 
