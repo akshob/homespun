@@ -42,6 +42,9 @@ struct Compactor: Sendable {
     var encoder: Encoder? = nil
     var deadline: Duration? = nil
     var executable: URL? = nil
+    #if os(Linux) || os(macOS)
+    var processCancellation: MediaProcessCancellation? = nil
+    #endif
 
     /// The resource to compress: the current version (an edit's full-size render) when there is one.
     static func source(for kind: ServerAPI.AssetKind, in roles: Set<Role>) -> Role? {
@@ -61,7 +64,8 @@ struct Compactor: Sendable {
             // racing an AVFoundation reader's cancelReading against a sample read.
             if let executable, kind != .video || Tools.path("ffmpeg") == nil {
                 return try await CompactionProcess.compact(executable: executable, profile: profile, kind: kind,
-                                                           sources: sources, baseName: baseName, directory: directory)
+                    sources: sources, baseName: baseName, directory: directory,
+                    cancellation: processCancellation ?? MediaProcessCancellation())
             }
             #endif
             return try await encodeIsolated(kind: kind, sources: sources, baseName: baseName, into: directory)

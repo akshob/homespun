@@ -19,7 +19,8 @@ enum CompactionProcess {
     }
 
     static func compact(executable: URL, profile: CompressionProfile, kind: ServerAPI.AssetKind,
-                        sources: [Role: URL], baseName: String, directory: URL) async throws -> Compactor.Outcome {
+                        sources: [Role: URL], baseName: String, directory: URL,
+                        cancellation: MediaProcessCancellation) async throws -> Compactor.Outcome {
         let root = directory.deletingLastPathComponent().deletingLastPathComponent()
         let request = directory.appendingPathComponent(".request.json")
         let response = directory.appendingPathComponent(".response.json")
@@ -28,10 +29,14 @@ enum CompactionProcess {
             try? FileManager.default.removeItem(at: response)
         }
         try JSONEncoder().encode(Request(profile: profile, kind: kind, sources: sources, baseName: baseName)).write(to: request)
-        try await detached {
-            try MediaProcessCancellation.run(executable: executable,
-                arguments: ["_compact", request.path, "--data", root.path])
-        }
+        try await withTaskCancellationHandler {
+            try await detached {
+                try cancellation.run {
+                    try MediaProcessCancellation.run(executable: executable,
+                        arguments: ["_compact", request.path, "--data", root.path])
+                }
+            }
+        } onCancel: { cancellation.cancel() }
         let result = try JSONDecoder().decode(Response.self, from: Data(contentsOf: response))
         if let message = result.unprocessable { throw Compactor.Unprocessable(description: message) }
         guard let outcome = result.outcome else { throw CocoaError(.fileReadCorruptFile) }

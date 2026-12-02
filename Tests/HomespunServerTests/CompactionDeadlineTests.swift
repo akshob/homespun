@@ -115,24 +115,63 @@ func compactionDeadlineKillsAndJoinsABlockedProcess() async throws {
 func isolatedLivePhotoCompactionPublishesOnlyVerifiedFiles() async throws {
     let fixture = try await Fixture()
     defer { try? FileManager.default.removeItem(at: fixture.directory) }
-    let media = try await Media.make(in: fixture.directory)
     let cache = fixture.server.storage.cache(UUID().uuidString)
     try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
     let photo = cache.appendingPathComponent("photo.jpg"), motion = cache.appendingPathComponent("motion.mov")
-    try FileManager.default.copyItem(at: media.photo, to: photo)
-    try FileManager.default.copyItem(at: media.motion, to: motion)
     let directory = fixture.server.storage.compact(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     let executable = URL(fileURLWithPath: ".build/debug/homespun-server")
     try #require(FileManager.default.isExecutableFile(atPath: executable.path))
-    let result = try await Compactor(profile: testProfile, executable: executable).compact(
-        kind: .livePhoto, sources: [.photo: photo, .pairedVideo: motion], baseName: "photo.jpg", into: directory)
+    let cancellation = MediaProcessCancellation()
+    let result = try await withThrowingTaskGroup(of: Compactor.Outcome.self) { group in
+        group.addTask {
+            compactionPhase("generating Live Photo fixture")
+            let media = try await Media.make(in: fixture.directory)
+            compactionPhase("fixture ready")
+            try FileManager.default.copyItem(at: media.photo, to: photo)
+            try FileManager.default.copyItem(at: media.motion, to: motion)
+            compactionPhase("starting isolated encode")
+            let result = try await Compactor(profile: testProfile, deadline: .seconds(45),
+                executable: executable, processCancellation: cancellation).compact(
+                kind: .livePhoto, sources: [.photo: photo, .pairedVideo: motion], baseName: "photo.jpg", into: directory)
+            compactionPhase("isolated encode joined")
+            return result
+        }
+        group.addTask {
+            try await Task.sleep(for: .seconds(30))
+            let child = cancellation.processID
+            let pid = child ?? ProcessInfo.processInfo.processIdentifier
+            compactionPhase(child == nil ? "fixture or launch still pending; sampling test process"
+                            : "still waiting for isolated child \(pid)")
+            #if os(macOS)
+            let sample = fixture.directory.appendingPathComponent("compaction-sample.txt")
+            do {
+                try await detached {
+                    try MediaProcessCancellation.run(executable: URL(fileURLWithPath: "/usr/bin/sample"),
+                        arguments: [String(pid), "5", "-file", sample.path])
+                    FileHandle.standardError.write(try Data(contentsOf: sample))
+                }
+            } catch {
+                compactionPhase("stack sample unavailable")
+            }
+            #endif
+            try await Task.sleep(for: .seconds(600))
+            throw CancellationError()
+        }
+        defer { group.cancelAll() }
+        return try await group.next()!
+    }
     #expect(result.state == .ready && Set(result.files.map(\.role)) == Set(liveCompactRoles))
     #expect(result.deviceCompresses == liveDeviceCompresses)
     for file in result.files {
         let checked = try Fingerprint.digests(of: URL(fileURLWithPath: file.path))
         #expect(checked.sha256 == file.sha256 && checked.size == file.size)
     }
+
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
         == result.files.map(\.filename).sorted())
+}
+
+private func compactionPhase(_ phase: String) {
+    FileHandle.standardError.write(Data("Isolated compaction test: \(phase)\n".utf8))
 }
