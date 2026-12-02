@@ -525,6 +525,7 @@ final class DemoLibrary: ItemCatalog, Sendable {
             if let month = LibraryModel.monthKey(item.creationDate) { contents.months[item.localIdentifier] = month }
         }
         contents.album = Set(state.copies.keys)
+        contents.receiptCopies = Set(state.copies.keys)
         return contents
     }
 

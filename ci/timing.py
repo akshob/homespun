@@ -32,7 +32,9 @@ def intervals(events):
 
 
 def duo_recovery_summary(results):
-    kinds = ("hinge-retry", "call-timeout", "rotate-retry", "open-retry", "reboot", "cancelled", "request-timeout")
+    kinds = ("hinge-retry", "call-timeout", "rotate-retry", "open-retry", "reboot", "cancelled", "request-timeout",
+             "backoff", "reseat", "recover", "stuck", "stuck-fast", "sweep-finish", "sweep-finished", "midrun-reboot", "rerun",
+             "diagnostics", "readback-retry")
     rows = []
     for path in sorted(Path(results).glob("*-timing.tsv")):
         events = read_events(path)
@@ -104,7 +106,7 @@ def collect(results, destination):
     """Keep logs and SQLite metadata, never xcresult's large image/video Data directory."""
     results, destination = Path(results), Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    for pattern in ("*-timing.tsv", "*.log"):
+    for pattern in ("*-timing.tsv", "*.log", "*-duo-recovery.json"):
         for source in results.glob(pattern):
             if source.is_file():
                 shutil.copy2(source, destination / source.name)

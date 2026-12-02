@@ -26,7 +26,7 @@ final class GridRedrawUITests: XCTestCase {
         app.launch()
         app.pair(address: address, code: code)
         app.openTab("Library")
-        let select = app.buttons["select.start"]
+        let select = app.identified("select.start")
         XCTAssertTrue(select.waitForExistence(timeout: 20))
         select.tap()
         let screen = app.windows.firstMatch.frame
@@ -38,7 +38,7 @@ final class GridRedrawUITests: XCTestCase {
         XCTAssertTrue(app.hasScreen("8 Selected", timeout: 5))
         sleep(2)
         let before = app.renderReport()
-        app.buttons["compact.selected"].tap()
+        app.identified("compact.selected").tap()
         let deadline = Date().addingTimeInterval(300)
         var after = before
         repeat {
@@ -65,7 +65,7 @@ final class GridRedrawUITests: XCTestCase {
         app.launchArguments = ["-hideTips", "-resetDemo", "-perfMonitor", "YES"]
         app.launch()
         func tap(_ id: String, timeout: Double = 30) throws {
-            let button = app.buttons[id].firstMatch
+            let button = app.identified(id)
             XCTAssertTrue(button.waitForExistence(timeout: timeout), "no \(id)")
             button.tap()
         }
@@ -102,7 +102,7 @@ final class GridRedrawUITests: XCTestCase {
         sleep(1)
         XCTAssertEqual(app.renderReport()["render.root"], before["render.root"])
         try tap("compact.selected")
-        let progress = app.descendants(matching: .any)["job.progress"].firstMatch
+        let progress = app.identified("job.progress")
         let deadline = Date().addingTimeInterval(180)
         var after = before
         repeat {
@@ -142,7 +142,7 @@ final class GridRedrawUITests: XCTestCase {
 
 extension XCUIApplication {
     @MainActor func renderReport() -> [String: Double] {
-        let monitor = descendants(matching: .any)["perf.monitor"].firstMatch
+        let monitor = identified("perf.monitor")
         XCTAssertTrue(monitor.waitForExistence(timeout: 10))
         return Dictionary(monitor.label.split(separator: ";").compactMap {
             let pair = $0.split(separator: "=", maxSplits: 1)

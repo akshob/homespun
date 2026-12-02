@@ -345,8 +345,7 @@ struct DemoTokens: TokenStore, @unchecked Sendable {
     }
 }
 
-/// The demo's stand-in for the question iOS asks before deleting: its own words (so it never passes
-/// for iOS's), saying it's pretend, above everything on screen (sheets included), as iOS's is.
+/// The demo's own questions, retained above sheets and independent of setup route changes.
 @MainActor
 enum DemoPrompt {
     private static var window: UIWindow?
@@ -355,32 +354,46 @@ enum DemoPrompt {
     static func cancel() { finish(false) }
 
     private static func finish(_ allowed: Bool) {
-        let pending = answer
+        guard let pending = answer else { return }
         answer = nil
-        pending?(allowed)
+        if let presenter = window?.rootViewController, presenter.presentedViewController != nil {
+            // Keep the key window alive until UIKit has removed the alert and its accessibility tree.
+            presenter.dismiss(animated: true) { pending(allowed) }
+        } else {
+            pending(allowed)
+        }
     }
 
-    static func ask(_ question: DemoLibrary.Question) async -> Bool {
+    static func ask(_ question: DemoLibrary.Question, identifier: String = "demo.prompt",
+                    cancel: String = "Don't Allow") async -> Bool {
         guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }).first else { return false }
-        let previous = scene.keyWindow
+        let previous = scene.windows.first { $0.isKeyWindow && $0.windowLevel == .normal }
+            ?? scene.windows.first { !$0.isHidden && $0.windowLevel == .normal }
+            ?? scene.keyWindow
         let window = UIWindow(windowScene: scene)
+        window.accessibilityIdentifier = identifier
         window.windowLevel = .alert + 1
         window.backgroundColor = .clear
         window.rootViewController = UIViewController()
+        window.rootViewController?.view.accessibilityViewIsModal = true
         window.makeKeyAndVisible()
         Self.window = window
         let allowed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             answer = { continuation.resume(returning: $0) }
             let alert = UIAlertController(title: question.title, message: question.message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Don't Allow", style: .cancel) { _ in finish(false) })
+            alert.addAction(UIAlertAction(title: cancel, style: .cancel) { _ in finish(false) })
             alert.addAction(UIAlertAction(title: question.confirm, style: .destructive) { _ in finish(true) })
             window.rootViewController?.present(alert, animated: true)
         }
         window.isHidden = true
         Self.window = nil
-        previous?.makeKey()
+        if let previous, !previous.isHidden, previous.windowScene === scene {
+            previous.makeKey()
+        } else {
+            scene.windows.first { !$0.isHidden && $0.windowLevel == .normal }?.makeKey()
+        }
         return allowed
     }
 }

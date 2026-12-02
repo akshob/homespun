@@ -563,6 +563,7 @@ final class LibraryModel: NSObject, PHPhotoLibraryChangeObserver {
     let thumbnails = PHCachingImageManager()
     /// Where the items come from when it isn't Photos (the demo's sample photos); nil: Photos.
     let catalog: (any ItemCatalog)?
+    @ObservationIgnored private var receiptCopies = Set<String>()
 
     init(catalog: (any ItemCatalog)? = nil) {
         self.catalog = catalog
@@ -737,6 +738,7 @@ final class LibraryModel: NSObject, PHPhotoLibraryChangeObserver {
         if regrouped { monthsVersion += 1 }
         media = contents.media
         album = contents.album
+        receiptCopies = contents.receiptCopies
     }
 
     /// Reads every item of the fetch the grid shows from the snapshot (in the background, at low
@@ -793,7 +795,15 @@ final class LibraryModel: NSObject, PHPhotoLibraryChangeObserver {
         generation &+= 1
         let mine = generation
         lateJob = []
-        let library = library, album = album, inputs = inputs, previous = state, read = libraryRead
+        let library = library, album = album, previous = state, read = libraryRead
+        let inputs: Inputs
+        if receiptCopies.isEmpty {
+            inputs = self.inputs
+        } else {
+            var combined = self.inputs
+            combined.pendingImports.formUnion(receiptCopies)
+            inputs = combined
+        }
         let gate = badgeBuildGate
         let started = ContinuousClock.now
         let signpost = PerfMonitor.signposter.beginInterval("BuildState", id: PerfMonitor.signposter.makeSignpostID())

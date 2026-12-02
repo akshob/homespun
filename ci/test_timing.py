@@ -51,6 +51,8 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(timing_summary(self.root / "missing"), [])
 
     def test_collection_keeps_all_segments_and_sqlite_but_no_payloads(self):
+        manifest = self.root / "demo-duo-duo-recovery.json"
+        manifest.write_text('{"tests": ["HomespunUITests/Synthetic/testStuck"], "other_failures": false}')
         for name in ("demo", "demo-duo"):
             self.write_events(name, [("segment.start", 100), ("segment.end", 110)])
             (self.root / f"{name}.log").write_text("synthetic log")
@@ -64,6 +66,7 @@ class TimingTests(unittest.TestCase):
         collect(self.root, destination)
         self.assertEqual(len(list(destination.glob("*-timing.tsv"))), 2)
         self.assertEqual(len(list(destination.glob("*.log"))), 2)
+        self.assertEqual((destination / manifest.name).read_text(), manifest.read_text())
         self.assertFalse(list(destination.glob("*.xcresult/Data")))
         for database in destination.glob("*.xcresult/database.sqlite3"):
             with sqlite3.connect(database) as connection:

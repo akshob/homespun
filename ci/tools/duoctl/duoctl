@@ -28,6 +28,8 @@ SETTLE_SECONDS = 0.6
 # and open, so every hinge change is a short sweep, like Device Hub's slider.
 MIN_SWEEP_SECONDS = 0.4
 SCREEN_SWITCH_TIMEOUT = 8
+CALL_LATENCY = 0
+HINGE_STEPS = (25, 60, 120, 155)
 COVER_MAX_DEGREES = 30
 INNER_MIN_DEGREES = 120
 
@@ -43,6 +45,10 @@ POSTURES = {"close": 0, "closed": 0, "half": 90, "open": 180, "flat": 180}
 
 
 class DuoError(Exception):
+    pass
+
+
+class DuoStuck(DuoError):
     pass
 
 
@@ -63,6 +69,7 @@ def check_request():
 
 
 def run(args, check=True, capture=True, timeout=30, retries=0):
+    global CALL_LATENCY
     for attempt in range(retries + 1):
         check_request()
         deadline = os.environ.get("DUOCTL_DEADLINE")
@@ -82,6 +89,7 @@ def run(args, check=True, capture=True, timeout=30, retries=0):
             error = failure
         finally:
             elapsed = time.monotonic() - started
+            CALL_LATENCY = max(CALL_LATENCY, elapsed)
             if elapsed > 5:
                 print(f"duoctl: call {elapsed:.1f} s: {' '.join(args)}", file=sys.stderr)
         if attempt == retries:
@@ -177,7 +185,7 @@ def active_display(udid):
     display = find_active_display(udid)
     if display is not None:
         return display
-    raise DuoError("no display is active (is the simulator still booting?)")
+    raise DuoStuck("no display is active (is the simulator still booting?)")
 
 
 def ui_size(display):
@@ -225,39 +233,98 @@ def expected_screen(degrees):
     return None
 
 
-def set_hinge(udid, degrees, duration=0):
-    expected = expected_screen(degrees)
+def unknown_hinge(mark):
+    path = os.environ.get("DUOCTL_UNKNOWN_FILE")
+    if path:
+        if mark:
+            Path(path).touch()
+        else:
+            Path(path).unlink(missing_ok=True)
 
-    def matches(display):
-        return display is not None and (expected is None or
-            ("cover" if display.get("primary") else "inner") == expected)
 
-    for attempt, sweep in enumerate((MIN_SWEEP_SECONDS, 1.0, 2.0)):
-        check_request()
-        current = hinge_angle(udid)
-        display = find_active_display(udid)
-        if current is not None and abs(current - degrees) <= 1 and matches(display):
-            return
-        if current is None:
-            if display is None:
-                raise DuoError("no display is active; cannot infer the hinge angle safely")
-            current = 0 if display.get("primary") else 180
-        if attempt:
-            event("hinge-retry")
-            print(f"duoctl: retry {attempt} hinge {degrees:g} (screen did not switch)", file=sys.stderr)
-            helper(udid, "hinge-sweep", current, 90, max(duration, sweep) / 2)
-            current = 90
-        helper(udid, "hinge-sweep", current, degrees, max(duration, sweep) / (2 if attempt else 1))
-        deadline = time.monotonic() + SCREEN_SWITCH_TIMEOUT
-        polls = 0
-        while polls < 4 or time.monotonic() < deadline:
+def sweep_hinge(udid, degrees, duration):
+    global CALL_LATENCY
+    current = hinge_angle(udid)
+    if current is None:
+        raise DuoStuck("cannot read the hinge angle safely; re-seat required")
+    points = [point for point in HINGE_STEPS if min(current, degrees) < point < max(current, degrees)]
+    points.sort(reverse=degrees < current)
+    points.append(degrees)
+    segment = max(0.3, duration / len(points))
+    for point in points:
+        for correction in range(2):
             check_request()
-            time.sleep(SETTLE_SECONDS)
-            display = find_active_display(udid)
-            polls += 1
-            if matches(display):
-                return
-    raise DuoError(f"the {expected} screen did not become active after setting the hinge to {degrees:g}°")
+            slow = CALL_LATENCY > 3
+            if slow:
+                event("backoff")
+                time.sleep(min(5, CALL_LATENCY))
+            CALL_LATENCY = 0
+            unknown_hinge(True)
+            helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
+            # CoreMotion can lag the HID helper's return; do not advance from a stale angle.
+            deadline = time.monotonic() + min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2)
+            reached = False
+            while True:
+                check_request()
+                current = hinge_angle(udid)
+                display = find_active_display(udid)
+                print(f"duoctl: hinge readback {current}, screen="
+                      f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
+                if current is not None and abs(current - point) <= 2:
+                    reached = True
+                    break
+                event("readback-retry")
+                if time.monotonic() >= deadline:
+                    if correction == 0 and current is not None and abs(current - point) <= 5:
+                        break
+                    raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
+                time.sleep(SETTLE_SECONDS)
+            if reached:
+                break
+            event("hinge-retry")
+
+
+def wait_for_screen(udid, degrees, timeout=None):
+    expected = expected_screen(degrees)
+    deadline = time.monotonic() + (timeout or min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2))
+    while True:
+        check_request()
+        display = find_active_display(udid)
+        if display is not None and (expected is None or
+                ("cover" if display.get("primary") else "inner") == expected):
+            return
+        if time.monotonic() >= deadline:
+            raise DuoStuck(f"the {expected} screen did not become active after setting the hinge to {degrees:g}°")
+        time.sleep(SETTLE_SECONDS)
+
+
+def set_hinge(udid, degrees, duration=0):
+    unknown = os.environ.get("DUOCTL_UNKNOWN_FILE")
+    if unknown and Path(unknown).exists():
+        raise DuoStuck("hinge position is unknown after an interrupted sweep; re-seat required")
+    current = hinge_angle(udid)
+    display = find_active_display(udid)
+    expected = expected_screen(degrees)
+    if current is not None and abs(current - degrees) <= 1 and display is not None and (
+            expected is None or ("cover" if display.get("primary") else "inner") == expected):
+        return
+    try:
+        sweep_hinge(udid, degrees, duration)
+        wait_for_screen(udid, degrees)
+    except DuoError as error:
+        raise DuoStuck(str(error)) from error
+    unknown_hinge(False)
+
+
+def reseat(udid, degrees):
+    # A full close leaves the handover range; 180↔90 retries can keep SpringBoard wedged.
+    sweep_hinge(udid, 0, 10)
+    wait_for_screen(udid, 0, timeout=15)
+    time.sleep(2)
+    if degrees:
+        sweep_hinge(udid, degrees, 15)
+        wait_for_screen(udid, degrees, timeout=20)
+    unknown_hinge(False)
 
 
 def rotate(udid, orientation):
@@ -404,6 +471,8 @@ def main():
     hinge = commands.add_parser("hinge", help="set the hinge angle (0 closed … 180 flat)")
     hinge.add_argument("degrees", type=float)
     hinge.add_argument("--duration", type=float, default=0, help="seconds to animate the fold over (default: instant)")
+    reseat_cmd = commands.add_parser("reseat", help="recover a display handover by closing fully, then opening slowly")
+    reseat_cmd.add_argument("degrees", type=float)
 
     rotate_cmd = commands.add_parser("rotate", help="rotate the active screen's interface")
     rotate_cmd.add_argument("orientation", choices=list(ROTATION_FOR_UI))
@@ -445,6 +514,8 @@ def main():
             set_hinge(udid, args.degrees, args.duration)
             if not args.quiet:
                 print(json.dumps(state(udid), indent=2))
+        elif args.command == "reseat":
+            reseat(udid, args.degrees)
         elif args.command == "rotate":
             rotate(udid, args.orientation)
             if not args.quiet:
@@ -467,7 +538,7 @@ def main():
             print(json.dumps(elements(udid), indent=2))
     except DuoError as error:
         print(f"duoctl: {error}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2 if isinstance(error, DuoStuck) else 1)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,11 @@ extension XCUIApplication {
         launch()
     }
 
+    /// Avoid legacy role filtering and lazy first-match traversal for stable identifiers.
+    @MainActor func identified(_ identifier: String) -> XCUIElement {
+        descendants(matching: .any).matching(identifier: identifier).element(boundBy: 0)
+    }
+
     /// Pairs with the server at `address` using a code from `homespun-server pair`, unless
     /// already paired, and waits until it's connected. Goes through setup from the Library's Set Up
     /// notice: Connect Another Way › Enter Address and Code, then Ready, and Not Now on the estimate.
@@ -180,12 +185,12 @@ extension XCUIApplication {
     /// beside it, so without a Back button this does nothing (a bar's first button there is
     /// something else, such as More).
     @MainActor func goBack(from title: String? = nil) {
-        let close = descendants(matching: .any)["item.close"].firstMatch
+        let close = identified("item.close")
         if close.exists {
             return close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         // The strip's buttons on the open Duo say they can't be hit, though they can.
-        let strip = descendants(matching: .any)["BackButton"]
+        let strip = identified("BackButton")
         // Relative to the element: screen coordinates are rotated on the open Duo.
         if strip.waitForExistence(timeout: 1) {
             return strip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -212,29 +217,63 @@ extension XCUIApplication {
         XCTAssertTrue(automaticToggle.waitForExistence(timeout: 10), "no Automatic Mode page", file: file, line: line)
     }
 
-    /// Flips a switch: its knob on an iPhone (the row's middle is its label), the checkbox itself on
-    /// iPhone Duo's inner display.
+    /// Never drag a switch in a pushed page: iOS can interpret that as a navigation pop.
     @MainActor func tapSwitch(_ toggle: XCUIElement) {
         let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
-        let frame = control.frame
-        if frame.height > 0, (1.6...3.0).contains(frame.width / frame.height),
-           let value = control.value as? String, value == "0" || value == "1" {
-            let start = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.22 : 0.78, dy: 0.5))
-            let end = control.coordinate(withNormalizedOffset: CGVector(dx: value == "0" ? 0.78 : 0.22, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: end)
-        } else {
-            control.tap()
+        control.tap()
+    }
+
+    @MainActor @discardableResult
+    func turnOnSwitch(_ toggle: XCUIElement, asks outcome: XCUIElement,
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let control = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        let ready = Date().addingTimeInterval(10)
+        while Date() < ready, !(control.exists && control.isHittable && control.isEnabled) { usleep(250_000) }
+        guard control.exists, control.isHittable, control.isEnabled, !sheets.firstMatch.exists,
+              !alerts.firstMatch.exists else {
+            XCTFail("switch page is not ready", file: file, line: line)
+            return false
         }
+        for attempt in 0...1 {
+            control.tap()
+            if outcome.waitForExistence(timeout: 10) { return true }
+            guard toggle.exists, screenTitle("Automatic Mode").exists else {
+                XCTFail("switch tap left the Automatic Mode page", file: file, line: line)
+                return false
+            }
+            guard control.value as? String == "0" else {
+                XCTFail("product bug: switch is on but nothing was asked", file: file, line: line)
+                return false
+            }
+            guard !sheets.firstMatch.exists, !alerts.firstMatch.exists else {
+                XCTFail("switch presented an unexpected question", file: file, line: line)
+                return false
+            }
+            if attempt == 0 {
+                XCTContext.runActivity(named: "switch tap not delivered; retrying once") { activity in
+                    let shot = XCTAttachment(screenshot: screenshot())
+                    shot.lifetime = .keepAlways
+                    activity.add(shot)
+                }
+            }
+        }
+        XCTFail("switch tap was not delivered after one retry", file: file, line: line)
+        return false
+    }
+
+    @MainActor func assertSwitch(_ toggle: XCUIElement, value: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, toggle.value as? String != value { usleep(250_000) }
+        XCTAssertEqual(toggle.value as? String, value, file: file, line: line)
     }
 
     /// Turns automatic mode on from its page for everything not backed up yet (Debug builds have
     /// the purchase), and lets it send notifications.
     @MainActor func turnOnAutomaticMode(file: StaticString = #filePath, line: UInt = #line) {
         if !automaticToggle.exists { openAutomaticMode(file: file, line: line) }
-        tapSwitch(automaticToggle)
         let everything = buttons["Everything not backed up yet"].firstMatch
-        XCTAssertTrue(everything.waitForExistence(timeout: 10), "turning it on didn't ask what to back up",
-                      file: file, line: line)
+        guard turnOnSwitch(automaticToggle, asks: everything, file: file, line: line) else { return }
         everything.tap()
         // iOS asks once whether Homespun may send notifications.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
@@ -340,8 +379,8 @@ extension XCUIApplication {
     /// A slow simulator can lose a swipe. Observe the page before trying exactly once more.
     @MainActor func pageItem(older: Bool, file: StaticString = #filePath, line: UInt = #line,
                              gesture: (() -> Void)? = nil) {
-        let viewer = descendants(matching: .any)["item.viewer"].firstMatch
-        let state = staticTexts["item.state"].firstMatch
+        let viewer = identified("item.viewer")
+        let state = identified("item.state")
         let before = viewer.value as? String
         let sentence = state.exists ? state.label : nil
         let swipe = gesture ?? {
@@ -513,7 +552,7 @@ extension XCUIApplication {
     /// taps a collection view near its corner, which on the viewer is the bottom toolbar.
     @MainActor func shownPage() -> XCUIElement {
         let pages = descendants(matching: .any).matching(identifier: "item.page")
-        return pages.allElementsBoundByIndex.first { isOnScreen($0) } ?? pages.firstMatch
+        return pages.allElementsBoundByIndex.first { isOnScreen($0) } ?? pages.element(boundBy: 0)
     }
 
     /// The share of the screen that isn't near black (the viewer's background).

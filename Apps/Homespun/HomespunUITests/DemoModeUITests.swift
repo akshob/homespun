@@ -16,11 +16,11 @@ final class DemoModeUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-hideTips", "-resetDemo", "-testUntrustedPairingAdvice"]
         app.launchWithFeatures()
-        let demo = app.buttons["setup.demo"]
+        let demo = app.identified("setup.demo")
         XCTAssertTrue(demo.waitForExistence(timeout: 20))
         demo.tap()
         waitForPreparing()
-        let use = app.buttons["found.use"]
+        let use = app.identified("found.use")
         XCTAssertTrue(use.waitForExistence(timeout: 30))
         use.tap()
         XCTAssertTrue(app.textFields["pair.code"].waitForExistence(timeout: 15))
@@ -32,8 +32,11 @@ final class DemoModeUITests: XCTestCase {
                 "Unauthenticated server advice became actionable UI")
         }
         nothingAsked("untrusted pairing advice")
-        app.buttons["demo.menu"].firstMatch.tap()
-        leave(app.buttons["demo.leave"].firstMatch)
+        app.identified("demo.menu").tap()
+        leave(app.identified("demo.leave"), confirm: false)
+        XCTAssertTrue(app.textFields["pair.code"].exists, "Cancel left the demo's pairing page")
+        app.identified("demo.menu").tap()
+        leave(app.identified("demo.leave"))
         XCTAssertTrue(demo.waitForExistence(timeout: 20))
         XCTAssertTrue(demo.wait(for: \.isEnabled, toEqual: true, timeout: 15))
     }
@@ -44,23 +47,23 @@ final class DemoModeUITests: XCTestCase {
         app.launchWithFeatures()
 
         // Welcome: Try the Demo, beside the ways to set up a real server.
-        let demo = app.buttons["setup.demo"]
+        let demo = app.identified("setup.demo")
         XCTAssertTrue(demo.waitForExistence(timeout: 20), "no Try the Demo on Welcome")
-        XCTAssertTrue(app.buttons["setup.find"].exists, "no Find My Home Computer beside it")
+        XCTAssertTrue(app.identified("setup.find").exists, "no Find My Home Computer beside it")
         attach("Welcome")
         demo.tap()
         waitForPreparing()
 
         // The pretend server appears as if found on the Wi‑Fi, and pairs by itself.
         pairWithDemo()
-        let choose = app.buttons["estimate.choose"]
+        let choose = app.identified("estimate.choose")
         XCTAssertTrue(choose.waitForExistence(timeout: 30), "no estimate of the sample photos")
         nothingAsked("setup")
         attach("Estimate")
         choose.tap()
 
         // The Library, in Select mode on what isn't backed up: the samples only (never this iPhone's photos).
-        XCTAssertTrue(app.buttons["select.done"].waitForExistence(timeout: 20), "the Library didn't open in Select mode")
+        XCTAssertTrue(app.identified("select.done").waitForExistence(timeout: 20), "the Library didn't open in Select mode")
         let notBackedUp = app.gridItems("Not backed up")
         XCTAssertTrue(notBackedUp.firstMatch.waitForExistence(timeout: 20), "no samples")
         attach("Library")
@@ -68,7 +71,7 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertEqual(chosen.count, 5, "fewer than 5 samples on screen")
         for item in chosen { item.tap() }
         XCTAssertTrue(app.hasScreen("5 Selected", timeout: 5), "selection count")
-        app.buttons["compact.selected"].tap()
+        app.identified("compact.selected").tap()
         attach("Backing up")
         waitForBackups()
         // The Library was showing what isn't backed up: all of it now, compact copies in their originals' places.
@@ -82,16 +85,16 @@ final class DemoModeUITests: XCTestCase {
         // A compact copy, open, and compared with its original from the pretend server.
         guard let copy = ready.allElementsBoundByIndex.last(where: { app.isOnScreen($0) }) else { return XCTFail("no copy on screen") }
         copy.tap()
-        let compare = app.buttons["item.compare"]
+        let compare = app.identified("item.compare")
         XCTAssertTrue(compare.waitForExistence(timeout: 10), "no Compare in the viewer")
         attach("Viewer")
-        app.buttons["item.details"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["details.list"].waitForExistence(timeout: 10), "no Details")
+        app.identified("item.details").tap()
+        XCTAssertTrue(app.identified("details.list").waitForExistence(timeout: 10), "no Details")
         attach("Details")
-        app.buttons["details.done"].tap()
+        app.identified("details.done").tap()
         compare.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["compare.compact"].firstMatch.waitForExistence(timeout: 30), "no Compare")
-        XCTAssertTrue(app.descendants(matching: .any)["compare.original"].firstMatch.waitForExistence(timeout: 30),
+        XCTAssertTrue(app.identified("compare.compact").waitForExistence(timeout: 30), "no Compare")
+        XCTAssertTrue(app.identified("compare.original").waitForExistence(timeout: 30),
                       "no original to compare with")
         attach("Compare")
         app.goBack()
@@ -99,20 +102,20 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 10), "didn't return to the grid")
 
         // Free Up Space: it says nothing is deleted; compare, keep one original, free the rest.
-        let offer = app.descendants(matching: .any)["offer.free"]
+        let offer = app.identified("offer.free")
         XCTAssertTrue(offer.waitForExistence(timeout: 20), "no offer to free up space")
         offer.tap()
-        let proceed = app.buttons["remove.confirm"]
+        let proceed = app.identified("remove.confirm")
         XCTAssertTrue(proceed.waitForExistence(timeout: 10), "no Free Up Space")
-        XCTAssertTrue(app.descendants(matching: .any)["remove.demo"].firstMatch.exists, "Free Up Space doesn't say it's pretend")
+        XCTAssertTrue(app.identified("remove.demo").exists, "Free Up Space doesn't say it's pretend")
         attach("Free Up Space")
-        let pairCompare = app.buttons["remove.compare"].firstMatch
+        let pairCompare = app.identified("remove.compare")
         XCTAssertTrue(pairCompare.waitForExistence(timeout: 5), "no compact copies to compare")
         let before = proceed.label
         var lifts = 4
         while pairCompare.frame.maxY > app.frame.maxY - 200, lifts > 0 { app.swipeUpInContent(); lifts -= 1 }
         pairCompare.tap()
-        let keep = app.buttons["remove.keepOriginal"]
+        let keep = app.identified("remove.keepOriginal")
         XCTAssertTrue(keep.waitForExistence(timeout: 30), "no Keep Original under Compare")
         attach("Compare before freeing up")
         keep.tap()
@@ -127,7 +130,7 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 60), "no result")
         XCTAssertTrue(summary.label.contains("Freed"), summary.label)
         attach("Freed")
-        app.buttons["remove.dismiss"].tap()
+        app.identified("remove.dismiss").tap()
         let atHome = app.gridItems("Original at home")
         XCTAssertTrue(atHome.firstMatch.waitForExistence(timeout: 15), "no originals at home")
         XCTAssertEqual(atHome.count, 4, "the freed originals")
@@ -143,20 +146,20 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(fromServer.waitForExistence(timeout: 30), "the original didn't come from the pretend server")
         attach("Compare with the original at home")
         app.goBack()
-        let action = app.buttons["item.action"]
+        let action = app.identified("item.action")
         XCTAssertTrue(action.waitForExistence(timeout: 10) && action.label.contains("Restore Original"), action.label)
         action.tap()
-        let restore = app.buttons["restore.confirm"]
+        let restore = app.identified("restore.confirm")
         XCTAssertTrue(restore.waitForExistence(timeout: 20), "no Restore Original")
         attach("Restore Original")
         restore.tap()
         answerDemoQuestion("restore")
-        let restored = app.descendants(matching: .any)["restore.summary"]
+        let restored = app.identified("restore.summary")
         XCTAssertTrue(restored.waitForExistence(timeout: 60), "no restore result")
         XCTAssertTrue(restored.label.hasPrefix("Restored"), restored.label)
         attach("Restored")
-        app.buttons["restore.done"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 10), "didn't return to the grid")
+        app.identified("restore.done").tap()
+        XCTAssertTrue(app.identified("grid").waitForExistence(timeout: 10), "didn't return to the grid")
         let back = Date().addingTimeInterval(15)
         while atHome.count != 3, Date() < back { sleep(1) }
         XCTAssertEqual(atHome.count, 3, "the restored original is still at home only")
@@ -169,16 +172,19 @@ final class DemoModeUITests: XCTestCase {
         attach("Activity")
 
         app.openTab("Server")
-        let card = app.descendants(matching: .any)["demo.card"]
+        let card = app.identified("demo.card")
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the Server tab doesn't say it's the demo")
         attach("Server")
 
         // Automatic Mode (unlocked in a build from Xcode): on for everything not backed up, and it starts
         // at once, asking iOS nothing (no notifications, no background tasks in the demo).
         app.openAutomaticMode()
-        app.tapSwitch(app.automaticToggle)
         let everything = app.buttons["Everything not backed up yet"].firstMatch
-        XCTAssertTrue(everything.waitForExistence(timeout: 10), "turning on Automatic Mode didn't ask what to back up")
+        guard app.turnOnSwitch(app.automaticToggle, asks: everything) else { return }
+        app.assertSwitch(app.automaticToggle, value: "1")
+        app.alerts.buttons["Cancel"].tap()
+        app.assertSwitch(app.automaticToggle, value: "0")
+        guard app.turnOnSwitch(app.automaticToggle, asks: everything) else { return }
         everything.tap()
         let on = Date().addingTimeInterval(10)
         while app.automaticToggle.value as? String != "1", Date() < on { usleep(250_000) }
@@ -188,30 +194,30 @@ final class DemoModeUITests: XCTestCase {
         app.goBack(from: "Automatic Mode")
 
         // Leave the Demo, perhaps while Automatic Mode is backing up: back to Welcome.
-        let leaveButton = app.buttons["demo.leave"].firstMatch
+        let leaveButton = app.identified("demo.leave")
         XCTAssertTrue(app.reveal(leaveButton), "no Leave the Demo in the Server tab")
         leave(leaveButton)
-        XCTAssertTrue(app.buttons["setup.demo"].waitForExistence(timeout: 20), "Leave the Demo didn't return to Welcome")
+        XCTAssertTrue(app.identified("setup.demo").waitForExistence(timeout: 20), "Leave the Demo didn't return to Welcome")
         attach("Left")
 
         // Nothing was left: the demo starts afresh (its pretend server isn't paired), and leaving from setup works.
-        let again = app.buttons["setup.demo"]
+        let again = app.identified("setup.demo")
         XCTAssertTrue(again.wait(for: \.isEnabled, toEqual: true, timeout: 15), "Try the Demo stays off after leaving")
         again.tap()
-        XCTAssertFalse(app.descendants(matching: .any)["demo.prepare"].waitForExistence(timeout: 2), "drawn again after leaving")
-        XCTAssertTrue(app.buttons["found.use"].waitForExistence(timeout: 30), "the demo didn't start afresh")
-        let menu = app.buttons["demo.menu"].firstMatch
+        XCTAssertFalse(app.identified("demo.prepare").waitForExistence(timeout: 2), "drawn again after leaving")
+        XCTAssertTrue(app.identified("found.use").waitForExistence(timeout: 30), "the demo didn't start afresh")
+        let menu = app.identified("demo.menu")
         XCTAssertTrue(menu.waitForExistence(timeout: 5), "no Demo mark in setup")
         menu.tap()
-        leave(app.buttons["demo.leave"].firstMatch)
-        XCTAssertTrue(app.buttons["setup.demo"].waitForExistence(timeout: 20), "leaving from setup didn't return to Welcome")
+        leave(app.identified("demo.leave"))
+        XCTAssertTrue(app.identified("setup.demo").waitForExistence(timeout: 20), "leaving from setup didn't return to Welcome")
 
         // And it stays left when Homespun opens again.
         app.terminate()
         app.launchArguments = ["-hideTips"]
         app.launchWithFeatures()
-        XCTAssertTrue(app.buttons["setup.find"].waitForExistence(timeout: 20), "not at Welcome after leaving")
-        XCTAssertFalse(app.buttons["demo.menu"].exists, "still in the demo")
+        XCTAssertTrue(app.identified("setup.find").waitForExistence(timeout: 20), "not at Welcome after leaving")
+        XCTAssertFalse(app.identified("demo.menu").exists, "still in the demo")
     }
 
     /// The purchase in the demo is the real one: without it (`-premiumLocked YES`), turning on Automatic
@@ -220,31 +226,32 @@ final class DemoModeUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-hideTips", "-resetDemo", "-premiumLocked", "YES"]
         app.launchWithFeatures()
-        let demo = app.buttons["setup.demo"]
+        let demo = app.identified("setup.demo")
         XCTAssertTrue(demo.waitForExistence(timeout: 20), "no Try the Demo on Welcome")
         demo.tap()
         waitForPreparing()
         pairWithDemo()
-        let notNow = app.buttons["estimate.notNow"]
+        let notNow = app.identified("estimate.notNow")
         XCTAssertTrue(notNow.waitForExistence(timeout: 30), "no estimate of the sample photos")
         notNow.tap()
 
         app.openAutomaticMode()
         let toggle = app.automaticToggle
         XCTAssertEqual(toggle.value as? String, "0")
-        app.tapSwitch(toggle)
+        guard app.turnOnSwitch(toggle, asks: app.identified("unlock.buy")) else { return }
+        app.assertSwitch(toggle, value: "1")
         expectUnlockSheet("Turn On Automatic Mode")
-        XCTAssertEqual(toggle.value as? String, "0", "on without the purchase")
+        app.assertSwitch(toggle, value: "0")
         app.goBack(from: "Automatic Mode")
 
-        let cloud = app.buttons["settings.connectors"]
+        let cloud = app.identified("settings.connectors")
         if ReleaseFeatures.cloudCopies {
             XCTAssertTrue(app.reveal(cloud), "no Cloud Copies row")
             cloud.tap()
-            let oneDrive = app.buttons["connector.onedrive"]
+            let oneDrive = app.identified("connector.onedrive")
             XCTAssertTrue(oneDrive.waitForExistence(timeout: 15), "no OneDrive on the Cloud Copies page")
             oneDrive.tap()
-            let signIn = app.buttons["connector.signIn"]
+            let signIn = app.identified("connector.signIn")
             XCTAssertTrue(signIn.waitForExistence(timeout: 10), "no Sign In")
             signIn.tap()
             expectUnlockSheet("Turn On Cloud Copies")
@@ -255,36 +262,36 @@ final class DemoModeUITests: XCTestCase {
         }
         nothingAsked("unlock")
 
-        let leaveButton = app.buttons["demo.leave"].firstMatch
+        let leaveButton = app.identified("demo.leave")
         XCTAssertTrue(app.reveal(leaveButton), "no Leave the Demo in the Server tab")
         leave(leaveButton)
-        XCTAssertTrue(app.buttons["setup.demo"].waitForExistence(timeout: 20), "Leave the Demo didn't return to Welcome")
+        XCTAssertTrue(app.identified("setup.demo").waitForExistence(timeout: 20), "Leave the Demo didn't return to Welcome")
     }
 
     @MainActor func testPreparingTheDemoKeepsItsPhotos() throws {
         app = XCUIApplication()
         app.launchArguments = ["-hideTips", "-resetDemo", "-holdDemoPreparation"]
         app.launchWithFeatures()
-        let demo = app.buttons["setup.demo"], preparing = app.descendants(matching: .any)["demo.prepare"]
+        let demo = app.identified("setup.demo"), preparing = app.identified("demo.prepare")
         XCTAssertTrue(demo.waitForExistence(timeout: 20))
         demo.tap()
         XCTAssertTrue(preparing.waitForExistence(timeout: 5), "no loading screen")
         let progress = app.progressIndicators["demo.prepare.progress"]
         XCTAssertTrue(progress.exists)
         XCTAssertNotNil(progress.value, "the progress bar has no accessible value")
-        XCTAssertEqual(app.buttons["demo.prepare.cancel"].label, "Cancel")
+        XCTAssertEqual(app.identified("demo.prepare.cancel").label, "Cancel")
         attach("Preparing")
-        app.buttons["demo.prepare.cancel"].tap()
+        app.identified("demo.prepare.cancel").tap()
         XCTAssertTrue(preparing.waitForNonExistence(timeout: 10))
         XCTAssertTrue(demo.exists && demo.wait(for: \.isEnabled, toEqual: true, timeout: 15), "Cancel didn't return to Welcome")
-        XCTAssertFalse(app.buttons["demo.menu"].exists, "Cancel started the demo")
+        XCTAssertFalse(app.identified("demo.menu").exists, "Cancel started the demo")
 
         demo.tap()
         waitForPreparing()
         pairWithDemo()
         let estimate = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "demo's 30 sample")).firstMatch
         XCTAssertTrue(estimate.waitForExistence(timeout: 30), "the estimate isn't for 30 samples")
-        app.buttons["estimate.notNow"].tap()
+        app.identified("estimate.notNow").tap()
         app.openTab("Library")
         let subtitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '30 not backed up'")).firstMatch
         XCTAssertTrue(subtitle.waitForExistence(timeout: 20))
@@ -298,26 +305,26 @@ final class DemoModeUITests: XCTestCase {
         attach("Back from the background")
 
         app.openTab("Server")
-        let leaveButton = app.buttons["demo.leave"].firstMatch
+        let leaveButton = app.identified("demo.leave")
         XCTAssertTrue(app.reveal(leaveButton))
         leave(leaveButton)
         XCTAssertTrue(demo.waitForExistence(timeout: 20))
         XCTAssertTrue(demo.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         demo.tap()
         XCTAssertFalse(preparing.waitForExistence(timeout: 2), "leaving discarded the media")
-        XCTAssertTrue(app.buttons["found.use"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.identified("found.use").waitForExistence(timeout: 30))
 
         app.terminate()
         app.launchArguments = ["-hideTips", "-demoPrepareMinimum", "3"]
         app.launchWithFeatures()
         XCTAssertTrue(preparing.waitForExistence(timeout: 10), "a cold launch didn't draw the media again")
-        XCTAssertEqual(app.buttons["demo.prepare.cancel"].label, "Leave the Demo")
+        XCTAssertEqual(app.identified("demo.prepare.cancel").label, "Leave the Demo")
         waitForPreparing()
-        XCTAssertTrue(app.buttons["found.use"].waitForExistence(timeout: 30), "the resumed demo didn't reach Found")
-        let menu = app.buttons["demo.menu"].firstMatch
+        XCTAssertTrue(app.identified("found.use").waitForExistence(timeout: 30), "the resumed demo didn't reach Found")
+        let menu = app.identified("demo.menu")
         XCTAssertTrue(menu.waitForExistence(timeout: 30), "the demo didn't resume")
         menu.tap()
-        leave(app.buttons["demo.leave"].firstMatch)
+        leave(app.identified("demo.leave"))
         XCTAssertTrue(demo.waitForExistence(timeout: 20), "leaving the resumed demo didn't return to Welcome")
     }
 
@@ -325,7 +332,7 @@ final class DemoModeUITests: XCTestCase {
 
     /// The launch's first demo draws its photos before setup continues.
     @MainActor private func waitForPreparing(timeout: TimeInterval = 180) {
-        let preparing = app.descendants(matching: .any)["demo.prepare"]
+        let preparing = app.identified("demo.prepare")
         if preparing.waitForExistence(timeout: 3) {
             XCTAssertTrue(preparing.waitForNonExistence(timeout: timeout), "the demo's photos weren't drawn in \(Int(timeout)) s")
         }
@@ -333,24 +340,24 @@ final class DemoModeUITests: XCTestCase {
 
     /// The purchase sheet (the real StoreKit product): buy, restore, that one purchase unlocks both; then Close.
     @MainActor private func expectUnlockSheet(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let buy = app.buttons["unlock.buy"]
+        let buy = app.identified("unlock.buy")
         XCTAssertTrue(buy.waitForExistence(timeout: 10), "turning it on didn't ask for the purchase", file: file, line: line)
         XCTAssertTrue(app.staticTexts[title].exists, "no \(title)", file: file, line: line)
         XCTAssertTrue(app.staticTexts["unlock.both"].exists, file: file, line: line)
-        XCTAssertTrue(app.buttons["unlock.restore"].exists, "no Restore Purchase", file: file, line: line)
+        XCTAssertTrue(app.identified("unlock.restore").exists, "no Restore Purchase", file: file, line: line)
         attach(title)
-        app.buttons["unlock.close"].tap()
+        app.identified("unlock.close").tap()
         XCTAssertTrue(buy.waitForNonExistence(timeout: 10), "the sheet didn't close", file: file, line: line)
     }
 
     @MainActor private func pairWithDemo() {
-        let use = app.buttons["found.use"]
+        let use = app.identified("found.use")
         XCTAssertTrue(use.waitForExistence(timeout: 30), "Homespun Demo wasn't found")
         attach("Found")
         use.tap()
         XCTAssertTrue(app.staticTexts["pair.demo"].waitForExistence(timeout: 15), "the pairing page doesn't say it's pretend")
         attach("Pairing")
-        let ready = app.buttons["ready.continue"]
+        let ready = app.identified("ready.continue")
         XCTAssertTrue(ready.waitForExistence(timeout: 30), "not paired with Homespun Demo")
         attach("Paired")
         ready.tap()
@@ -359,7 +366,7 @@ final class DemoModeUITests: XCTestCase {
     /// Waits for every local and server stage, not just the current local execution lease.
     @MainActor private func waitForBackups() {
         let busy = app.pendingBackupItems()
-        let progress = app.descendants(matching: .any)["job.progress"]
+        let progress = app.identified("job.progress")
         let deadline = Date().addingTimeInterval(300)
         repeat { sleep(2) } while (busy.count > 0 || progress.exists) && Date() < deadline
         XCTAssertEqual(busy.count, 0, "samples still backing up after 5 minutes")
@@ -367,7 +374,7 @@ final class DemoModeUITests: XCTestCase {
     }
 
     @MainActor private func showAllItems() {
-        app.descendants(matching: .any)["grid.filter"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.identified("grid.filter").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "All Items")).firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 5), "no All Items in the filter")
         all.tap()
@@ -377,20 +384,26 @@ final class DemoModeUITests: XCTestCase {
 
     /// The demo's stand-in for iOS's question before deleting: it says nothing is deleted. Delete.
     @MainActor private func answerDemoQuestion(_ what: String) {
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 60), "\(what): no question before deleting")
+        let prompt = app.windows["demo.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 60), "\(what): no question before deleting")
+        let alert = prompt.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(what): no alert in the demo's question window")
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nothing is deleted'")).firstMatch.exists,
                       "\(what): the question doesn't say it's pretend")
         attach("Question: \(what)")
         alert.buttons["Delete"].tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10), "\(what): the demo's question window stayed open")
     }
 
-    @MainActor private func leave(_ button: XCUIElement) {
+    @MainActor private func leave(_ button: XCUIElement, confirm: Bool = true) {
         XCTAssertTrue(button.waitForExistence(timeout: 10), "no Leave the Demo")
         button.tap()
-        let confirm = app.buttons["demo.leave.confirm"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation to leave")
-        confirm.tap()
+        let prompt = app.windows["demo.leave.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5), "no confirmation to leave")
+        let answer = prompt.buttons[confirm ? "Leave the Demo" : "Cancel"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 5))
+        answer.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 10), "the leave confirmation window stayed open")
     }
 
     /// iOS asked nothing (Photos, Local Network, notifications): the demo needs none of it.

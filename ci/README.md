@@ -80,6 +80,24 @@ Keeping UI runs reliable on shared cloud machines:
   is named as flaky in the summary, and a test that fails twice still fails the run.
 - When the simulator can't start or reach the test runner (no test ran), it's rebooted and the run
   tried once more.
+- Duo hinge changes cross 25°, 60°, 120° and 155° separately, reading the hinge and display after
+  each step. A delayed CoreMotion angle is polled before advancing, not used as the next sweep's
+  starting angle. A remaining segment error of at most five degrees gets one counted corrective
+  sweep; the two-degree read-back tolerance is unchanged. Calls slower than three seconds trigger
+  bounded back-off and slower sweeps.
+  A failed pose gets one full-close/reopen re-seat (at most four per lane). If still stuck, the
+  test terminates the app, requests app-off recovery (at most twice per lane), and fails that
+  attempt with `Duo simulator stuck:` so Xcode's single retry starts clean. Failed recovery
+  makes later pose requests return `stuck` immediately. Interrupted sweeps are re-seated before
+  releasing their request, including cancelled requests.
+- Only after xcodebuild exits, persistent Duo stuck state permits one simulator reboot and one
+  rerun of tests whose failures are **all** that stuck message. Mixed/product failures and
+  unattributed runner failures still fail the lane. Original results, selected test IDs, first-stuck
+  diagnostics and every counter remain in the artifacts and summary's **Duo recoveries** table.
+  If Xcode has not created its result database yet, boundary selection first requests the result
+  summary to index it; indexing failure cannot erase the original failures.
+  `duoctl` exits with 2 for an inactive/unknown display handover; ordinary errors exit with 1.
+  An active display that refuses the requested rotation remains an ordinary failure, not `stuck`.
 - Each run's test server must be its own: the port must be free first, and the server stopped and
   waited for at the end.
 - A known failure is listed in `quarantine.txt` with its issue: it's skipped and the summary says
@@ -219,7 +237,8 @@ All of them work on any Mac with Xcode 27.2, XcodeGen, ffmpeg and the iPhone Duo
 | `quarantine.txt` | known UI test failures, each with its issue, skipped until fixed |
 | `quarantine-oldapp.txt` | 1.0 app exclusions only for documented, intended server changes; never for data safety or core compatibility |
 
-Results (`*.xcresult`, logs, Duo screenshots) are in `ci-results/`, uploaded when a job fails.
+Results (`*.xcresult`, logs, Duo screenshots) are in `ci-results/`, uploaded when a job fails or
+a unit/UI test needed Xcode's retry. A flaky pass keeps its full snapshots and diagnostics too.
 The app build also archives a `HomespunReleaseScope` test manifest. `unit.sh` runs it with features
 off after the normal feature-enabled units, without resolving packages again. The quick iPhone lane
 includes the release-scope UI regression; the full iPhone lane keeps all purchase/deep-link tests.
@@ -233,10 +252,23 @@ leaving the Library, so foregrounding or changing tabs cannot hide an inset jump
 Demo cancellation checks use Debug-only `-holdDemoPreparation`: the first preparation stays on its
 loading page until cancelled, even if media finishes during an accessibility snapshot. A retry in
 the same process runs normally, so these checks still verify media reuse and successful entry.
+Details text queries stay inside `details.list`, rather than searching labels across hidden tabs.
+The lazy size row has its own `details.original.size` identifier; its label is checked only after
+finding that row, without asking XCTest to scan every descendant's label while Sizes is loading.
+Demo deletion questions use the `demo.prompt` window; it remains alive until UIKit finishes
+dismissing its alert, and the test checks that the window disappears before continuing.
+Leave the Demo uses the same retained presenter in `demo.leave.prompt`, so discovery changing
+the setup page cannot dismiss an unanswered confirmation. Catalog-owned imported copies remain
+available for verification, but enter the grid only when their ledger receipt is projected.
 Pairing helpers also wait for the estimate to close before using the Library. On the open Duo,
 oldest-item selection reveals clipped cells and taps their centres: the native hit point for a
 cell underneath navigation chrome can land on a toolbar control instead.
 Edge-to-edge checks first scroll to a full fixture row; a sparse capture month need not fill every column.
+Demo and redraw controls are queried by identifier, not the legacy Button role: current runtimes
+can report the same menu as a modern PopUpButton. Viewer text and button identifiers use indexed
+matches without a legacy role filter or lazy first-match traversal, including Back navigation
+and paging after Compare.
+Assertions, gestures and element wait budgets are unchanged.
 
 Test servers accept only HTTPS. Readiness probes derive an SPKI pin from that test server's
 `tls/certificate.pem` and use `curl -k --pinnedpubkey`; port-occupancy checks are tokenless HTTPS
@@ -274,7 +306,7 @@ reboot retry, telemetry and cleanup have separate stamps. Duo pose logs include 
 request time and each tool call's start/end; these overlap test time, not simulator setup.
 Pose requests carry a UUID. The host atomically claims each request and returns that UUID's explicit
 success or failure; disappearance of a request file is not success. Late completions cannot acknowledge
-or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 180 seconds
+or remove a newer request. Each host pose has a 120-second deadline; the UI test waits 480 seconds
 and waits for the previous claim to clear before submitting another. Abandoned requests are cancelled
 and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
 120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
@@ -293,7 +325,9 @@ Initial opening gets
 two attempts, then one simulator reboot and one final attempt **before tests only**. An active inner
 display wider than 500 points replaces the old fixed 15-second wait. In-test failures never reboot.
 Duo recovery events (`duo.hinge-retry`, `call-timeout`, `rotate-retry`, `open-retry`, `reboot`,
-`cancelled`, `request-timeout`, all with the `duo.` prefix) are in each lane's timing TSV and counted
+`cancelled`, `request-timeout`, `backoff`, `reseat`, `recover`, `stuck`, `stuck-fast`,
+`sweep-finish`, `sweep-finished`, `midrun-reboot`, `rerun`, `diagnostics`, `readback-retry`,
+all with the `duo.` prefix) are in each lane's timing TSV and counted
 in the summary's **Duo recoveries** table, including zeros. Retries remain visible even when the lane passes.
 The output filter is line-buffered, so test lines and first/last-test stamps arrive live.
 

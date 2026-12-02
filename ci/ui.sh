@@ -218,6 +218,11 @@ if (( STATUS != 0 )) && ! grep -q "^Test Case" $LOG \
     stamp simulator.reboot.end
     run_tests; STATUS=$?
 fi
+if [[ -n ${DUO_POSES:-} && -f "$POSEFILE.stuck" ]]; then
+    stamp duo.boundary-retry.start
+    rerun_duo_stuck_tests; STATUS=$?
+    stamp duo.boundary-retry.end
+fi
 if [[ -z ${SERVERLESS:-} && $ONLY == *HomespunUITests/(ItemViewerUITests|ServerModeUITests|ServerTabUITests|PremiumUITests|DuoLayoutUITests|TelemetryUITests|GridRedrawUITests|BackupResumeUITests|OldServerUITests)* ]]; then
     require_test_environment $LOG || STATUS=1
 fi

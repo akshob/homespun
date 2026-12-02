@@ -87,9 +87,10 @@ final class PremiumUITests: XCTestCase {
         let toggle = app.automaticToggle
         XCTAssertEqual(toggle.value as? String, "0")
         attach(app, "Automatic Mode")
-        app.tapSwitch(toggle)
+        guard app.turnOnSwitch(toggle, asks: app.buttons["unlock.buy"]) else { return }
+        app.assertSwitch(toggle, value: "1")
         expectUnlockSheet(app, title: "Turn On Automatic Mode")
-        XCTAssertEqual(toggle.value as? String, "0", "on without the purchase")
+        app.assertSwitch(toggle, value: "0")
         XCTAssertFalse(app.buttons["Everything not backed up yet"].exists, "asked what to back up without the purchase")
         app.goBack(from: "Automatic Mode")
 

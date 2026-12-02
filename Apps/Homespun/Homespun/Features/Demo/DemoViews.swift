@@ -92,13 +92,17 @@ struct LeaveDemoButton: View {
 extension View {
     /// Asks before leaving the demo.
     func leaveDemoAlert(isPresented: Binding<Bool>) -> some View {
-        alert("Leave the demo?", isPresented: isPresented) {
-            Button("Cancel", role: .cancel) {}
-            Button("Leave the Demo", role: .destructive) { DemoMode.shared.leave() }
-                .accessibilityIdentifier("demo.leave.confirm")
-        } message: {
-            Text("The sample photos, the pretend server and everything you did in the demo are cleared. Your own photos and "
-                 + "settings stay as they are.")
+        onChange(of: isPresented.wrappedValue) { _, showing in
+            guard showing else { return }
+            isPresented.wrappedValue = false
+            // Discovery can replace the setup page while its menu closes; the question must outlive that page.
+            Task { @MainActor in
+                let leave = await DemoPrompt.ask(.init(title: "Leave the demo?",
+                    message: "The sample photos, the pretend server and everything you did in the demo are cleared. "
+                        + "Your own photos and settings stay as they are.",
+                    confirm: "Leave the Demo"), identifier: "demo.leave.prompt", cancel: "Cancel")
+                if leave { DemoMode.shared.leave() }
+            }
         }
     }
 
