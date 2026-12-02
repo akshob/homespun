@@ -151,6 +151,12 @@ if [[ -z ${SERVERLESS:-} ]]; then
                             wait_port_free $MOVEPORT || exit 1
                             currentData=$DATA currentPort=$MOVEPORT currentLog=$DATA.log
                             start_server || exit 1;;
+                        reset-home)
+                            stop_server
+                            wait_port_free $PORT || exit 1
+                            currentData=$DATA currentPort=$PORT currentLog=$DATA.log
+                            start_server || exit 1
+                            print home > $DATA/server-home;;
                     esac
                     rm -f $ACTIONFILE
                 fi
@@ -209,16 +215,38 @@ run_tests() {
     stamp xcodebuild.end
     return $code
 }
-run_tests; STATUS=$?
+run_with_runner_recovery() {
+run_tests; local code=$?
 # Now and then the simulator can't start or reach the test runner, and no test runs: once more, rebooted.
-if (( STATUS != 0 )) && ! grep -q "^Test Case" $LOG \
+if (( code != 0 )) && ! grep -q "^Test Case" $LOG \
     && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
     echo "the test runner didn't start; rebooting the simulator and trying once more"
     [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
     stamp simulator.reboot.start
     xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
     stamp simulator.reboot.end
-    run_tests; STATUS=$?
+    run_tests; code=$?
+fi
+return $code
+}
+reset_test_server_home() {
+    stamp server.reset-home.start
+    rm -f $DATA/server-home
+    print reset-home > $ACTIONFILE
+    local restored=""
+    for attempt in {1..120}; do
+        if [[ -f $DATA/server-home ]]; then restored=1; break; fi
+        kill -0 $SERVER 2>/dev/null || break
+        sleep 1
+    done
+    stamp server.reset-home.end
+    [[ -n $restored ]] || { echo "error: test server did not restore its original data/key/port"; return 1; }
+}
+if [[ -n ${ISOLATE_TEST8:-} ]]; then
+    source ${0:A:h}/oldapp-retry.sh
+    run_oldapp_sections; STATUS=$?
+else
+    run_with_runner_recovery; STATUS=$?
 fi
 if [[ -n ${DUO_POSES:-} && -f "$POSEFILE.stuck" ]]; then
     stamp duo.boundary-retry.start

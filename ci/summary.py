@@ -6,7 +6,7 @@ each failing test with its message, and performance lines. CI tooling only.
     summary.py <results folder> [title]
 """
 import glob, json, os, subprocess, sys
-from timing import duo_recovery_summary, timing_summary
+from timing import duo_recovery_summary, oldapp_retry_summary, timing_summary
 
 results, title = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "Tests")
 lines = [f"### {title}", "", "| Run | Passed | Failed | Skipped |", "|---|---|---|---|"]
@@ -80,6 +80,7 @@ for manifest in sorted(glob.glob(os.path.join(results, "*-duo-recovery.json"))):
         lines += ["Other failures remain failures regardless of the rerun."]
 lines += timing_summary(results)
 lines += duo_recovery_summary(results)
+lines += oldapp_retry_summary(results)
 report = "\n".join(lines) + "\n"
 print(report)
 path = os.environ.get("GITHUB_STEP_SUMMARY")

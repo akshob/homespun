@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from uuid import uuid4
 
-from timing import collect, read_events, timing_summary
+from timing import collect, oldapp_retry_summary, read_events, timing_summary
 
 
 class TimingTests(unittest.TestCase):
@@ -129,6 +129,62 @@ exit ${{pipestatus[1]}}
                 self.assertEqual(run.stdout, output + "\n")
                 self.assertEqual([phase for phase, _ in read_events(timing)],
                                  ["xcodebuild.first-test", "xcodebuild.last-test"])
+
+    def test_oldapp_retry_restores_host_and_preserves_all_logs_and_status(self):
+        run = self.run_zsh("""
+source "$ROOT/ci/oldapp-retry.sh"
+target=HomespunUITests/ServerTabUITests/test8ServerFollowsItsPinnedKeyToANewAddress
+ONLY="HomespunUITests/Before/testBefore,$target,HomespunUITests/After/testAfter"
+RESULT=$RESULTS/probe.xcresult LOG=$RESULTS/probe.log
+RETRY_UI=1
+host=home
+run_with_runner_recovery() {
+    print -r -- "$ONLY" > $LOG
+    if [[ $LOG == *test8-1.log ]]; then
+        [[ -z $RETRY_UI ]] || return 9
+        host=rogue
+        return 1
+    elif [[ $LOG == *test8-2.log ]]; then
+        [[ -z $RETRY_UI && $host == home ]] || return 9
+    elif [[ $LOG == *before-test8.log ]]; then
+        return 1
+    fi
+}
+reset_test_server_home() {
+    [[ $host == rogue ]] || return 1
+    host=home
+    print restored > $RESULTS/restored
+}
+run_oldapp_sections
+exit $?
+""")
+        # A recovered test8 must not erase the failure in the before segment.
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual((self.root / "restored").read_text(), "restored\n")
+        union = (self.root / "probe.log").read_text()
+        self.assertEqual(union.count("test8ServerFollowsItsPinnedKeyToANewAddress"), 2)
+        self.assertIn("Before/testBefore", union)
+        self.assertIn("After/testAfter", union)
+        self.assertEqual((self.root / "probe-test8-attempts.tsv").read_text(),
+                         "attempt\texit_status\n1\t1\n2\t0\n")
+        summary = "\n".join(oldapp_retry_summary(self.root))
+        self.assertIn("| probe | 1 | failed |", summary)
+        self.assertIn("| probe | 2 | passed |", summary)
+
+    def test_oldapp_first_pass_does_not_reset_or_retry(self):
+        run = self.run_zsh("""
+source "$ROOT/ci/oldapp-retry.sh"
+ONLY=HomespunUITests/Before/testBefore,HomespunUITests/ServerTabUITests/test8ServerFollowsItsPinnedKeyToANewAddress,HomespunUITests/After/testAfter
+RESULT=$RESULTS/probe.xcresult LOG=$RESULTS/probe.log
+run_with_runner_recovery() { print -r -- "$ONLY" > $LOG; }
+reset_test_server_home() { print unexpected > $RESULTS/reset; return 1; }
+run_oldapp_sections
+""")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse((self.root / "reset").exists())
+        self.assertFalse((self.root / "probe-test8-2.log").exists())
+        self.assertEqual((self.root / "probe-test8-attempts.tsv").read_text(),
+                         "attempt\texit_status\n1\t0\n")
 
 
 if __name__ == "__main__":

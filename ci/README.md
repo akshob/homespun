@@ -244,6 +244,13 @@ Every test-server stop allows ten seconds for graceful shutdown. Before SIGKILL 
 sampler. Stack samples and stop logs accompany the lane's results and its always-uploaded
 timing artifact. The server logs each legacy/v2 job's start, finish and elapsed duration.
 
+The immutable 1.0 `oldapp` lane isolates ServerTab test8 between its preceding and following
+tests on the same simulator. Test8 has no Xcode in-place retry: after a failure, the supervisor
+restores the real server's **same data and TLS key on port 8805** (not the rogue on 9805),
+waits for pinned HTTPS readiness, and runs it once more. Both result bundles and a
+`*-test8-attempts.tsv` manifest are retained and counted in the summary, including a recovered
+first failure; failures elsewhere remain failures. Strict selection checks the union of logs.
+
 The app build also archives a `HomespunReleaseScope` test manifest. `unit.sh` runs it with features
 off after the normal feature-enabled units, without resolving packages again. The quick iPhone lane
 includes the release-scope UI regression; the full iPhone lane keeps all purchase/deep-link tests.
