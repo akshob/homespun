@@ -60,6 +60,8 @@ for bundle in sorted(glob.glob(os.path.join(results, "*.xcresult"))):
         text = " ".join(failure.get("failureText", "").split())[:300]
         failures.append(f"- **{name}** `{failure.get('testName', '?')}`: {text}")
 for log in sorted(glob.glob(os.path.join(results, "*.log"))):
+    if os.path.basename(log) == "summary.log":
+        continue
     perf += [line.strip() for line in open(log, errors="replace") if line.startswith("PERF ")]
 quarantined = []
 for listing in sorted(glob.glob(os.path.join(results, "*-quarantined.txt"))):

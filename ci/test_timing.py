@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import unittest
 from uuid import uuid4
 
@@ -185,6 +186,17 @@ run_oldapp_sections
         self.assertFalse((self.root / "probe-test8-2.log").exists())
         self.assertEqual((self.root / "probe-test8-attempts.tsv").read_text(),
                          "attempt\texit_status\n1\t0\n")
+
+    def test_rendered_summary_is_not_read_as_another_performance_log(self):
+        (self.root / "fixture.log").write_text("PERF synthetic budget\n")
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT")}
+        script = Path(__file__).with_name("summary.py")
+        for _ in range(2):
+            run = subprocess.run([sys.executable, str(script), str(self.root)], env=environment,
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.count("PERF synthetic budget"), 1)
 
 
 if __name__ == "__main__":
