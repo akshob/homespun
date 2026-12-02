@@ -71,7 +71,7 @@ public enum ServerCommand {
             }
         }
 
-        #if os(macOS)
+        #if os(Linux) || os(macOS)
         if arguments.first == "_compact" {
             do {
                 guard arguments.count == 2, let data = environment["HOMESPUN_DATA"] else {

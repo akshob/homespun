@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#if os(macOS)
+#if os(Linux) || os(macOS)
 import Foundation
 import HomespunCore
 import HomespunMedia
 
-/// AVFoundation lives in a killable child when used by the server, not in the HTTP process.
+/// Native codecs live in a killable child when used by the server, not in the HTTP process.
 /// The child only sees verified cache snapshots and its unique, unpublished output directory.
 enum CompactionProcess {
     private struct Request: Codable {

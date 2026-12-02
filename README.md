@@ -541,9 +541,10 @@ seconds + original bytes / 1 MiB)**, covering encoding and validation; probing h
 its own 30-second limit. A deadline cancels the encoder and schedules the existing
 bounded retries, without publishing any output or changing original retention.
 Linux kills cancelled tool processes with SIGKILL (children inherit blocked SIGTERM).
-The command-line Mac server isolates ImageIO/AVFoundation work in a child, with
-SIGKILL escalation after two seconds, so even a framework call stuck in a sample
-read cannot keep a job or shutdown alive. AVFoundation uses one reader per track;
+The command-line server isolates native codec work (libvips, ImageIO/AVFoundation)
+in a child, with SIGKILL escalation after two seconds on macOS and immediate
+SIGKILL on Linux, so a stuck library call cannot keep a job or shutdown alive.
+AVFoundation uses one reader per track;
 normal cancellation finishes and joins every input lane before cancelling readers
 and writers, never racing `cancelReading` with `copyNextSampleBuffer`.
 

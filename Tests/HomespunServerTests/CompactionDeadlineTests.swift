@@ -97,8 +97,7 @@ func compactionDeadlineKillsAndJoinsABlockedProcess() async throws {
     #expect(ContinuousClock.now - start < .seconds(5))
 }
 
-#if os(macOS)
-@Test(.timeLimit(.minutes(2)))
+@Test(.enabled(if: ffmpegAvailable), .timeLimit(.minutes(2)))
 func isolatedLivePhotoCompactionPublishesOnlyVerifiedFiles() async throws {
     let fixture = try await Fixture()
     defer { try? FileManager.default.removeItem(at: fixture.directory) }
@@ -114,7 +113,8 @@ func isolatedLivePhotoCompactionPublishesOnlyVerifiedFiles() async throws {
     try #require(FileManager.default.isExecutableFile(atPath: executable.path))
     let result = try await Compactor(profile: testProfile, executable: executable).compact(
         kind: .livePhoto, sources: [.photo: photo, .pairedVideo: motion], baseName: "photo.jpg", into: directory)
-    #expect(result.state == .ready && Set(result.files.map(\.role)) == [.photo, .pairedVideo])
+    #expect(result.state == .ready && Set(result.files.map(\.role)) == Set(liveCompactRoles))
+    #expect(result.deviceCompresses == liveDeviceCompresses)
     for file in result.files {
         let checked = try Fingerprint.digests(of: URL(fileURLWithPath: file.path))
         #expect(checked.sha256 == file.sha256 && checked.size == file.size)
@@ -122,4 +122,3 @@ func isolatedLivePhotoCompactionPublishesOnlyVerifiedFiles() async throws {
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
         == result.files.map(\.filename).sorted())
 }
-#endif

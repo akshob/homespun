@@ -56,9 +56,9 @@ struct Compactor: Sendable {
         else { timeout = try await CompactionDeadline.allowance(kind: kind, sources: sources) }
         return try await CompactionDeadline.run(for: timeout) {
             if let encoder { return try await encoder(kind, sources, baseName, directory) }
-            #if os(macOS)
-            // AVFoundation can block inside a framework call. The serving process can always
-            // kill this isolated encoder without racing cancelReading against a sample read.
+            #if os(Linux) || os(macOS)
+            // Native codecs can block inside library calls. Kill the isolated encoder without
+            // racing an AVFoundation reader's cancelReading against a sample read.
             if let executable, kind != .video || Tools.path("ffmpeg") == nil {
                 return try await CompactionProcess.compact(executable: executable, profile: profile, kind: kind,
                                                            sources: sources, baseName: baseName, directory: directory)
