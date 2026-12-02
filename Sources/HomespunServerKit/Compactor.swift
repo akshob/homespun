@@ -38,6 +38,8 @@ struct Compactor: Sendable {
     struct Unprocessable: Error, CustomStringConvertible { var description: String }
 
     let profile: CompressionProfile
+    typealias Encoder = @Sendable (ServerAPI.AssetKind, [Role: URL], String, URL) async throws -> Outcome
+    var encoder: Encoder? = nil
 
     /// The resource to compress: the current version (an edit's full-size render) when there is one.
     static func source(for kind: ServerAPI.AssetKind, in roles: Set<Role>) -> Role? {
@@ -46,6 +48,12 @@ struct Compactor: Sendable {
     }
 
     func compact(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
+        -> Outcome {
+        if let encoder { return try await encoder(kind, sources, baseName, directory) }
+        return try await encodeIsolated(kind: kind, sources: sources, baseName: baseName, into: directory)
+    }
+
+    func encodeIsolated(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
         -> Outcome {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let role = Self.source(for: kind, in: Set(sources.keys)), let source = sources[role] else {

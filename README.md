@@ -532,6 +532,10 @@ verified upgrades and replacement keys without rotating an existing pairing toke
 re-pairing adds the catalog migration described below.
 If processing fails in files mode, "Try Again" re-registers the item and retries processing
 using originals the server already holds and has verified; they don't need to be uploaded again.
+Compaction works on a verified local snapshot without holding the asset's mutation claim.
+Requests can still report processing, verify or download the original while encoding runs.
+Only complete derivatives from the current asset generation and worker lease are published,
+with an atomic catalog update; obsolete or failed outputs are discarded.
 
 Originals go in a folder per phone, by capture month: `<originals>/<phone name>/YYYY/MM/`
 (the phone's chosen name; renaming it from the app moves its folder). The originals

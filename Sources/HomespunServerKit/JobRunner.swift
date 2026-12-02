@@ -64,11 +64,11 @@ public final class JobRunner: Service, Sendable {
         guard let job = try await catalog.claim(owner: owner, lease: 90, connectors: connectors, lane: legacyLane) else { return false }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try await self.catalog.mutations.withClaim(job.assetID) {
-                    try await self.budget.run(self.connectors ? .connector : self.legacyLane == "photo" ? .photo : .video) {
+                try await self.budget.run(self.connectors ? .connector : self.legacyLane == "photo" ? .photo : .video) {
+                    try await self.catalog.mutations.withClaim(job.assetID) {
                         guard try await self.catalog.legacyJobCurrent(job) else { throw CancellationError() }
-                        try await self.runClaimed(job)
                     }
+                    try await self.runClaimed(job)
                 }
             }
             group.addTask {
@@ -114,8 +114,11 @@ public final class JobRunner: Service, Sendable {
 
     private func compressStored(_ job: Job) async throws {
         let assetID = job.assetID
-        guard let asset = try await catalog.asset(assetID) else { return }
-        let resources = try await catalog.resources(assetID)
+        let (asset, resources) = try await catalog.mutations.withClaim(assetID) {
+            guard try await self.catalog.legacyJobCurrent(job),
+                  let asset = try await self.catalog.asset(assetID) else { throw CancellationError() }
+            return (asset, try await self.catalog.resources(assetID))
+        }
         guard asset.permanent, asset.state != .trashed, !asset.purging,
               !resources.isEmpty, resources.allSatisfy({ $0.state == .verified && ($0.storedPath != nil || $0.externalPath != nil) }) else {
             throw Compactor.Unprocessable(description: "originals are incomplete")
@@ -161,7 +164,7 @@ public final class JobRunner: Service, Sendable {
     /// counting as an attempt; anything else is retried with backoff, then recorded as failed.
     private func copy(_ job: Job) async throws {
         let connector = String(job.type.dropFirst(ConnectorHub.jobPrefix.count))
-        let cache = storage.cache(job.assetID + "-" + Storage.sanitized(connector))
+        let cache = storage.cache(job.assetID + "-" + Storage.sanitized(connector) + "-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cache) }
         do {
             try await hub.copy(connector, assetID: job.assetID, job: job) { asset, resources in
@@ -257,8 +260,7 @@ public final class JobRunner: Service, Sendable {
         }
 
         // Download and verify every original byte for byte before trusting it.
-        let cache = storage.cache(assetID)
-        try? FileManager.default.removeItem(at: cache)
+        let cache = storage.cache(assetID + "-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: cache) }
         var sources: [Role: URL] = [:]
@@ -284,6 +286,8 @@ public final class JobRunner: Service, Sendable {
         // A previous output can still be downloading. Never erase it to publish a new result.
         let directory = storage.compact(asset.id + "-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        var published = false
+        defer { if !published { try? FileManager.default.removeItem(at: directory) } }
         let outcome = try await compactor.compact(kind: asset.kind, sources: sources, baseName: base, into: directory)
         var files: [CompactRecord] = []
         for file in outcome.files {
@@ -297,8 +301,14 @@ public final class JobRunner: Service, Sendable {
             try BackupDurability.publish(url, root: storage.root)
             try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: url.path)
         }
-        try await catalog.storeCompact(asset.id, files, deviceCompresses: outcome.deviceCompresses,
-                                       state: outcome.state, message: outcome.message, job: job)
+        let completed = files
+        try await catalog.mutations.withClaim(asset.id) {
+            try Task.checkCancellation()
+            guard try await self.catalog.legacyJobCurrent(job) else { throw CancellationError() }
+            try await self.catalog.storeCompact(asset.id, completed, deviceCompresses: outcome.deviceCompresses,
+                                                state: outcome.state, message: outcome.message, job: job)
+        }
+        published = true
     }
 
     static func size(of url: URL) throws -> Int {
