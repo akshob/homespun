@@ -82,6 +82,9 @@ lines += timing_summary(results)
 lines += duo_recovery_summary(results)
 lines += oldapp_retry_summary(results)
 report = "\n".join(lines) + "\n"
+os.makedirs(results, exist_ok=True)
+with open(os.path.join(results, "summary.log"), "w") as file:
+    file.write(report)
 print(report)
 path = os.environ.get("GITHUB_STEP_SUMMARY")
 if path:

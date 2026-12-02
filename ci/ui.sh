@@ -216,18 +216,18 @@ run_tests() {
     return $code
 }
 run_with_runner_recovery() {
-run_tests; local code=$?
-# Now and then the simulator can't start or reach the test runner, and no test runs: once more, rebooted.
-if (( code != 0 )) && ! grep -q "^Test Case" $LOG \
-    && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
-    echo "the test runner didn't start; rebooting the simulator and trying once more"
-    [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
-    stamp simulator.reboot.start
-    xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
-    stamp simulator.reboot.end
-    run_tests; code=$?
-fi
-return $code
+    run_tests; local code=$?
+    # A runner that never started gets one reboot retry; it has changed no app/server state.
+    if (( code != 0 )) && ! grep -q "^Test Case" $LOG \
+        && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
+        echo "the test runner didn't start; rebooting the simulator and trying once more"
+        [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
+        stamp simulator.reboot.start
+        xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
+        stamp simulator.reboot.end
+        run_tests; code=$?
+    fi
+    return $code
 }
 reset_test_server_home() {
     stamp server.reset-home.start

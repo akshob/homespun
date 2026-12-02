@@ -242,7 +242,8 @@ a unit/UI test needed Xcode's retry. A flaky pass keeps its full snapshots and d
 Every test-server stop allows ten seconds for graceful shutdown. Before SIGKILL on macOS,
 `server-process.sh` captures `sample <pid> 5`; Linux records the escalation without a stack
 sampler. Stack samples and stop logs accompany the lane's results and its always-uploaded
-timing artifact. The server logs each legacy/v2 job's start, finish and elapsed duration.
+timing artifact, alongside the rendered `summary.log`. The server logs each legacy/v2
+job's start, finish and elapsed duration.
 
 The immutable 1.0 `oldapp` lane isolates ServerTab test8 between its preceding and following
 tests on the same simulator. Test8 has no Xcode in-place retry: after a failure, the supervisor
