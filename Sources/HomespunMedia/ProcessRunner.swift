@@ -18,6 +18,11 @@ public final class MediaProcessCancellation: @unchecked Sendable {
 
     public init() {}
 
+    /// Runs an isolated media worker in this cancellation scope, joining it before returning.
+    public static func run(executable: URL, arguments: [String]) throws {
+        _ = try ProcessRunner.run([executable.path] + arguments)
+    }
+
     public func run<T>(_ body: () throws -> T) throws -> T {
         let previous = Thread.current.threadDictionary[Self.key]
         Thread.current.threadDictionary[Self.key] = self
@@ -37,6 +42,12 @@ public final class MediaProcessCancellation: @unchecked Sendable {
     }
 
     private func terminate(_ running: Process) {
+        #if os(Linux)
+        // Foundation children inherit the server's blocked SIGTERM mask.
+        lock.withLock {
+            if process === running, running.isRunning { _ = kill(running.processIdentifier, SIGKILL) }
+        }
+        #else
         if running.isRunning { running.terminate() }
         // Escalation is only for cancellation, not a time limit on a legitimate long encode.
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [self] in
@@ -44,6 +55,7 @@ public final class MediaProcessCancellation: @unchecked Sendable {
             defer { lock.unlock() }
             if process === running, running.isRunning { _ = kill(running.processIdentifier, SIGKILL) }
         }
+        #endif
     }
 
     fileprivate static var current: MediaProcessCancellation? {

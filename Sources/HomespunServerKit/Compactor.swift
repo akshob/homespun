@@ -27,7 +27,7 @@ func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async thr
 /// ImageIO) and videos x265; Live Photo motion is left for the phone (AVFoundation keeps
 /// the still/motion pairing, FFmpeg does not).
 struct Compactor: Sendable {
-    struct Outcome: Sendable {
+    struct Outcome: Codable, Sendable {
         var files: [CompactRecord]
         var deviceCompresses: [Role]
         var state: ServerAPI.AssetState
@@ -40,6 +40,8 @@ struct Compactor: Sendable {
     let profile: CompressionProfile
     typealias Encoder = @Sendable (ServerAPI.AssetKind, [Role: URL], String, URL) async throws -> Outcome
     var encoder: Encoder? = nil
+    var deadline: Duration? = nil
+    var executable: URL? = nil
 
     /// The resource to compress: the current version (an edit's full-size render) when there is one.
     static func source(for kind: ServerAPI.AssetKind, in roles: Set<Role>) -> Role? {
@@ -49,8 +51,21 @@ struct Compactor: Sendable {
 
     func compact(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
         -> Outcome {
-        if let encoder { return try await encoder(kind, sources, baseName, directory) }
-        return try await encodeIsolated(kind: kind, sources: sources, baseName: baseName, into: directory)
+        let timeout: Duration
+        if let deadline { timeout = deadline }
+        else { timeout = try await CompactionDeadline.allowance(kind: kind, sources: sources) }
+        return try await CompactionDeadline.run(for: timeout) {
+            if let encoder { return try await encoder(kind, sources, baseName, directory) }
+            #if os(macOS)
+            // AVFoundation can block inside a framework call. The serving process can always
+            // kill this isolated encoder without racing cancelReading against a sample read.
+            if let executable, kind != .video || Tools.path("ffmpeg") == nil {
+                return try await CompactionProcess.compact(executable: executable, profile: profile, kind: kind,
+                                                           sources: sources, baseName: baseName, directory: directory)
+            }
+            #endif
+            return try await encodeIsolated(kind: kind, sources: sources, baseName: baseName, into: directory)
+        }
     }
 
     func encodeIsolated(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
@@ -83,7 +98,8 @@ struct Compactor: Sendable {
                 do { motion = try await LivePhotoMotionCompressor(profile: profile).compress(input: motionSource, output: motionOutput) }
                 catch let error as VideoCompressionError { throw Unprocessable(description: "motion: \(error)") }
                 guard result.mode == .compressed || motion.mode == .transcoded else {
-                    try? FileManager.default.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: result.url)
+                    try? FileManager.default.removeItem(at: motionOutput)
                     return Outcome(files: [], deviceCompresses: [], state: .held, message: "Already compact")
                 }
                 if case .invalid(let reason) = await LivePhotoValidator.validate(photo: result.url, video: motionOutput) {

@@ -97,6 +97,10 @@ public final class JobRunner: Service, Sendable {
             try await catalog.finish(job)
         } catch is CancellationError {
             throw CancellationError()
+        } catch is CompactionDeadline.Exceeded {
+            logger.error("legacy processing: compaction deadline exceeded")
+            try await catalog.setState(job.assetID, .queued, message: "Compaction exceeded its deadline; waiting to retry.", job: job)
+            _ = try await catalog.fail(job, error: "compaction_deadline_exceeded")
         } catch let error as Compactor.Unprocessable {
             logger.warning("legacy processing: media validation failed")
             try await catalog.setState(job.assetID, .failed, message: error.description, job: job)

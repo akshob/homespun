@@ -271,27 +271,6 @@ enum AVSupport {
         }
     }
 
-    /// Runs a configured reader/writer pair to completion.
-    static func transfer(reader: AVAssetReader, writer: AVAssetWriter,
-                         pairs: [(AVAssetReaderOutput, AVAssetWriterInput)]) async throws {
-        guard reader.startReading() else {
-            throw VideoCompressionError.encodingFailed("reader: \(String(describing: reader.error))")
-        }
-        guard writer.startWriting() else {
-            throw VideoCompressionError.encodingFailed("writer: \(String(describing: writer.error))")
-        }
-        writer.startSession(atSourceTime: .zero)
-        await SamplePump(pairs).run()
-        if reader.status == .failed {
-            writer.cancelWriting()
-            throw VideoCompressionError.encodingFailed("reader: \(String(describing: reader.error))")
-        }
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            throw VideoCompressionError.encodingFailed("writer: \(String(describing: writer.error))")
-        }
-    }
-
     /// Decodes every frame of the first video track; returns the frame count.
     static func decodeVideo(_ url: URL, cancellable: Bool = false,
                             observer: MotionObserver = .init()) async throws -> Int {

@@ -25,6 +25,7 @@ public struct AVFoundationVideoCompressor: Sendable {
     }
 
     public func compress(input: URL, output: URL) async throws -> VideoCompressionResult {
+        try Task.checkCancellation()
         guard try MediaFiles.size(of: input) > 0 else { throw VideoCompressionError.emptyInput }
         let asset = AVURLAsset(url: input)
         let tracks = try await asset.load(.tracks)
@@ -37,7 +38,7 @@ public struct AVFoundationVideoCompressor: Sendable {
         let (videoFormat, traits) = try await AVSupport.traits(of: video)
         let held = traits.holdReasons
         if !held.isEmpty {
-            let copy = try MediaFiles.publishCopy(of: input, to: output)
+            let copy = try MediaFiles.publishCopy(of: input, to: output, beforePublish: { try Task.checkCancellation() })
             return VideoCompressionResult(mode: .originalKeptHeld, sha256: copy.sha256, size: copy.size,
                                           heldReasons: held)
         }
@@ -45,7 +46,6 @@ public struct AVFoundationVideoCompressor: Sendable {
         let partial = MediaFiles.partialURL(for: output)
         try? FileManager.default.removeItem(at: partial)
         defer { try? FileManager.default.removeItem(at: partial) }
-        let reader = try AVAssetReader(asset: asset)
         let writer = try AVAssetWriter(outputURL: partial, fileType: AVSupport.fileType(for: output))
         writer.metadata = try await AVSupport.metadataForWriting(asset)
         writer.shouldOptimizeForNetworkUse = true
@@ -71,24 +71,29 @@ public struct AVFoundationVideoCompressor: Sendable {
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
             pairs.append((output, AVAssetWriterInput(mediaType: .audio, outputSettings: settings)))
         }
+        var readers: [AVAssetReader] = []
         for (output, input) in pairs {
+            let reader = try AVAssetReader(asset: asset)
             guard reader.canAdd(output), writer.canAdd(input) else {
                 throw VideoCompressionError.encodingFailed("cannot add \(input.mediaType.rawValue) track")
             }
             reader.add(output)
+            readers.append(reader)
             writer.add(input)
         }
 
-        try await AVSupport.transfer(reader: reader, writer: writer, pairs: pairs)
+        try await AVSupport.transferMotion(readers: readers, writer: writer, pairs: pairs, observer: .init())
+        try Task.checkCancellation()
         try await verify(partial, source: asset, sourceVideo: video, box: size, hlg: traits.isHLG,
                          audioTracks: pairs.count - 1)
 
         if try MediaFiles.size(of: partial) >= MediaFiles.size(of: input) {
-            let copy = try MediaFiles.publishCopy(of: input, to: output)
+            let copy = try MediaFiles.publishCopy(of: input, to: output, beforePublish: { try Task.checkCancellation() })
             return VideoCompressionResult(mode: .originalKeptNotSmaller, sha256: copy.sha256, size: copy.size)
         }
         let digest = try Fingerprint.sha256(of: partial)
         let finalSize = try MediaFiles.size(of: partial)
+        try Task.checkCancellation()
         try MediaFiles.publish(partial, to: output)
         return VideoCompressionResult(mode: .transcoded, sha256: digest, size: finalSize)
     }
@@ -162,7 +167,7 @@ public struct AVFoundationVideoCompressor: Sendable {
         for (label, before, after) in checks where !VideoVerification.durationsMatch(before, after) {
             throw VideoCompressionError.durationMismatch("\(label) \(before)s vs \(after)s")
         }
-        _ = try await AVSupport.decodeVideo(partial)
+        _ = try await AVSupport.decodeVideo(partial, cancellable: true)
     }
 }
 #endif
