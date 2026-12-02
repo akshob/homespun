@@ -12,7 +12,7 @@ BACKUP_SIM=""
 cleanup() {
     [[ -z $BACKUP_SIM ]] || remove_simulator $BACKUP_SIM
     xcrun simctl shutdown $PERF_SIM 2>/dev/null
-    [[ -z $SERVER_PID ]] || { kill $SERVER_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null; }
+    [[ -z $SERVER_PID ]] || stop_test_server $SERVER_PID
     [[ -z ${BACKUP_DATA:-} ]] || rm -rf $BACKUP_DATA
 }
 trap cleanup EXIT

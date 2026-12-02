@@ -12,7 +12,8 @@ export HOMESPUN_DATA=$DATA HOMESPUN_ORIGINALS=$DATA/originals HOMESPUN_HOST=127.
        HOMESPUN_PUBLIC_URL=127.0.0.1:$PORT HOMESPUN_NAME="TLS benchmark"
 SERVER=""
 cleanup() {
-    [[ -z $SERVER ]] || { kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; }
+    [[ -z $SERVER ]] || stop_test_server $SERVER
+    cp $DATA/server.log $RESULTS/tls-bench-server.log 2>/dev/null || true
     rm -rf $DATA
 }
 trap cleanup EXIT

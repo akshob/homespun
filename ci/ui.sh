@@ -27,15 +27,20 @@ cleanup() {
     [[ -n $WATCH ]] && kill $WATCH 2>/dev/null
     [[ -n $SERVER ]] && kill $SERVER 2>/dev/null
     [[ -n $STUB ]] && kill $STUB 2>/dev/null
+    # Give the supervisor time to stop/sample its child before the fallback takes ownership.
+    if [[ -n $SERVER ]]; then
+        for attempt in {1..200}; do kill -0 $SERVER 2>/dev/null || break; sleep 0.1; done
+    fi
     if [[ -f $PIDFILE ]]; then
         current=$(cat $PIDFILE 2>/dev/null)
         if [[ -n $current ]]; then
-            kill $current 2>/dev/null
-            for attempt in {1..100}; do kill -0 $current 2>/dev/null || break; sleep 0.1; done
-            kill -0 $current 2>/dev/null && kill -KILL $current 2>/dev/null
+            stop_test_server $current
         fi
     fi
-    [[ -n $SERVER ]] && wait $SERVER 2>/dev/null
+    if [[ -n $SERVER ]]; then
+        kill -0 $SERVER 2>/dev/null && kill -KILL $SERVER 2>/dev/null
+        wait $SERVER 2>/dev/null
+    fi
     cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null
     remove_simulator $SIM
     rm -rf $DATA
@@ -85,10 +90,7 @@ if [[ -z ${SERVERLESS:-} ]]; then
         child="" currentData=$DATA currentPort=$PORT currentLog=$DATA.log activeBinary=$SERVER_BIN
         stop_server() {
             [[ -z $child ]] && return
-            kill $child 2>/dev/null
-            for attempt in {1..100}; do kill -0 $child 2>/dev/null || break; sleep 0.1; done
-            kill -0 $child 2>/dev/null && kill -KILL $child 2>/dev/null
-            wait $child 2>/dev/null
+            stop_test_server $child
             child=""
             rm -f $PIDFILE
         }

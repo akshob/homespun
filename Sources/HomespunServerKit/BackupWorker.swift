@@ -223,6 +223,11 @@ struct BackupWorker: Service {
         // Acquire capacity before claiming a lease, not while waiting behind a long legacy job.
         try await budget.run(lane == "photo" ? .photo : .video) {
             guard let job = try await catalog.claimBackupJob(lane: lane, owner: owner) else { return false }
+            let started = ContinuousClock.now
+            logger.info("versioned job started", metadata: ["job": "\(job.id)", "lane": "\(lane)"])
+            defer { logger.info("versioned job finished", metadata: [
+                "job": "\(job.id)", "lane": "\(lane)", "duration": "\(ContinuousClock.now - started)"
+            ]) }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     group.addTask { try await process(job) }

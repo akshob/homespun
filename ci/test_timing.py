@@ -53,6 +53,8 @@ class TimingTests(unittest.TestCase):
     def test_collection_keeps_all_segments_and_sqlite_but_no_payloads(self):
         manifest = self.root / "demo-duo-duo-recovery.json"
         manifest.write_text('{"tests": ["HomespunUITests/Synthetic/testStuck"], "other_failures": false}')
+        sample = self.root / "demo-server-sample-123-456.txt"
+        sample.write_text("synthetic blocked encoder stack")
         for name in ("demo", "demo-duo"):
             self.write_events(name, [("segment.start", 100), ("segment.end", 110)])
             (self.root / f"{name}.log").write_text("synthetic log")
@@ -67,6 +69,7 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(len(list(destination.glob("*-timing.tsv"))), 2)
         self.assertEqual(len(list(destination.glob("*.log"))), 2)
         self.assertEqual((destination / manifest.name).read_text(), manifest.read_text())
+        self.assertEqual((destination / sample.name).read_text(), sample.read_text())
         self.assertFalse(list(destination.glob("*.xcresult/Data")))
         for database in destination.glob("*.xcresult/database.sqlite3"):
             with sqlite3.connect(database) as connection:
@@ -93,6 +96,23 @@ exit $?
         self.assertEqual([phase for phase, _ in read_events(self.root / "probe-timing.tsv")],
                          ["simulator.create.start", "simulator.create.end",
                           "server.pair.start", "server.pair.end"])
+
+    def test_server_stack_sample_precedes_forced_kill(self):
+        sample = self.root / "sample"
+        sample.write_text('#!/bin/sh\nprintf "sample\\n" >> "$RESULTS/signals"\n'
+                          'printf "blocked encoder\\n" > "$4"\n')
+        sample.chmod(0o755)
+        run = self.run_zsh("""
+path=($RESULTS $path)
+kill() { [[ $1 == -0 ]] || print -r -- "$1" >> $RESULTS/signals; }
+sleep() { :; }
+wait() { :; }
+uname() { print Darwin; }
+stop_test_server 12345
+""")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((self.root / "signals").read_text(), "12345\nsample\n-KILL\n")
+        self.assertEqual(len(list(self.root.glob("probe-server-sample-12345-*.txt"))), 1)
 
     def test_filter_stamps_xctest_and_swift_testing_and_preserves_pipeline_status(self):
         for output in ("Test Case 'synthetic' started.\nTest Case 'synthetic' passed (1.0 seconds).",

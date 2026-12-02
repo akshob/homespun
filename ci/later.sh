@@ -16,7 +16,7 @@ timed simulator.slot take_sim_slot
 SIM=$(new_simulator $TYPE "HS CI $NAME $PORT") || exit 1
 DATA=$CI_STATE/servers/$NAME-$PORT; rm -rf $DATA; mkdir -p $DATA/originals
 SERVER=""
-trap 'stamp cleanup.start; [[ -n $SERVER ]] && { kill $SERVER; wait $SERVER; }; cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null; remove_simulator $SIM; rm -rf $DATA $MEDIA; stamp cleanup.end; stamp segment.end' EXIT
+trap 'stamp cleanup.start; [[ -n $SERVER ]] && stop_test_server $SERVER; cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null; remove_simulator $SIM; rm -rf $DATA $MEDIA; stamp cleanup.end; stamp segment.end' EXIT
 if [[ -n $POSE ]]; then
     stamp simulator.pose.start
     $DUOCTL -d $SIM $POSE >/dev/null 2>&1

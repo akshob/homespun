@@ -62,6 +62,11 @@ public final class JobRunner: Service, Sendable {
     @discardableResult
     func runNext() async throws -> Bool {
         guard let job = try await catalog.claim(owner: owner, lease: 90, connectors: connectors, lane: legacyLane) else { return false }
+        let started = ContinuousClock.now
+        logger.info("legacy job started", metadata: ["job": "\(job.id)", "type": "\(job.type)"])
+        defer { logger.info("legacy job finished", metadata: [
+            "job": "\(job.id)", "type": "\(job.type)", "duration": "\(ContinuousClock.now - started)"
+        ]) }
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
                 try await self.budget.run(self.connectors ? .connector : self.legacyLane == "photo" ? .photo : .video) {
