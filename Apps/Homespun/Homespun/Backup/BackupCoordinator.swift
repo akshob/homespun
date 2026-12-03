@@ -161,6 +161,7 @@ final class BackupCoordinator {
             do {
                 retryWake?.task.cancel()
                 let oldDiscovery = discovery
+                discovery = nil
                 oldDiscovery?.task.cancel()
                 await oldDiscovery?.task.value
                 guard visible, networkAvailable, !retired, !suspended, generation == mine,
@@ -168,8 +169,7 @@ final class BackupCoordinator {
                 try await store.clearDeferrals(bindingID: context.binding.id)
                 retryAttempts = [:]
                 drive()
-                discoveryImmediately = true
-                scheduleDiscovery()
+                scheduleDiscovery(immediate: true)
             } catch {
                 if !AppSettings.isCancellation(error) { event(.syncFailed(error)) }
             }
@@ -689,8 +689,10 @@ final class BackupCoordinator {
         }
     }
 
-    private func scheduleDiscovery() {
+    private func scheduleDiscovery(immediate: Bool = false) {
         guard visible, networkAvailable, !retired, !suspended, context != nil else { return }
+        guard availabilityWork == nil || immediate else { discoveryAgain = true; return }
+        if immediate { discoveryImmediately = true }
         guard discovery == nil else { discoveryAgain = true; return }
         let mine = generation, id = UUID()
         discoveryAgain = false
