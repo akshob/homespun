@@ -39,7 +39,9 @@ final class ServerDiscovery {
     private(set) var foundNothing = false
     /// iOS blocked the search: the user turned off Local Network access for Homespun.
     private(set) var blocked = false
-    private var browser: NWBrowser?
+    private var browserObservation: UUID?
+    @ObservationIgnored var resolved: (@MainActor (Found) -> Void)?
+    static var hasLocalNetworkAccess: Bool { UserDefaults.standard.bool(forKey: "server.localNetworkGranted") }
     private var patience: Task<Void, Never>?
     /// Servers that answer without looking on the network (the demo's pretend server); nil: Bonjour.
     private let pretend: [(name: String, url: URL)]?
@@ -72,35 +74,11 @@ final class ServerDiscovery {
             }
             return
         }
-        guard browser == nil else { return }
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_homespun._tcp", domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            let endpoints = results.compactMap { result -> (String, NWEndpoint, ServerKeyFingerprint?)? in
-                guard case .service(let name, _, _, _) = result.endpoint else { return nil }
-                let fingerprint: ServerKeyFingerprint?
-                if case .bonjour(let record) = result.metadata {
-                    fingerprint = record["fp"].flatMap(ServerKeyFingerprint.init(base64url:))
-                } else {
-                    fingerprint = nil
-                }
-                return (name, result.endpoint, fingerprint)
-            }
-            Task { @MainActor in self?.update(endpoints) }
+        guard browserObservation == nil else { return }
+        browserObservation = Browser.shared.observe { [weak self] endpoints, denied in
+            self?.blocked = denied
+            self?.update(endpoints)
         }
-        browser.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor in
-                switch state {
-                case .ready: self?.blocked = false
-                case .waiting(let error): self?.blocked = Self.isPolicyDenied(error)
-                case .failed(let error):
-                    self?.blocked = Self.isPolicyDenied(error)
-                    self?.stop()
-                default: break
-                }
-            }
-        }
-        browser.start(queue: .main)
-        self.browser = browser
         isSearching = true
         foundNothing = false
         patience = Task { [weak self] in
@@ -113,8 +91,8 @@ final class ServerDiscovery {
     func stop() {
         pretending?.cancel()
         pretending = nil
-        browser?.cancel()
-        browser = nil
+        if let browserObservation { Browser.shared.remove(browserObservation) }
+        browserObservation = nil
         patience?.cancel()
         isSearching = false
     }
@@ -166,12 +144,86 @@ final class ServerDiscovery {
             set(name) { $0.unreachable = true }
             return
         }
+        guard isSearching, servers.contains(where: { $0.name == name }) else { return }
+        UserDefaults.standard.set(true, forKey: "server.localNetworkGranted")
         set(name) {
             $0.url = url
             $0.pairedBefore = $0.pairedBefore || Keychain.token(for: url.absoluteString) != nil
                 || Keychain.token(for: url.absoluteString.replacingOccurrences(of: "https://", with: "http://")) != nil
         }
+        if let found = found(name) { resolved?(found) }
         if describeOptions { await ask(name, url) }
+    }
+
+    /// Setup, relocation and backup presence share one Bonjour browser.
+    @MainActor private final class Browser {
+        typealias Endpoint = (String, NWEndpoint, ServerKeyFingerprint?)
+        static let shared = Browser()
+        private var browser: NWBrowser?
+        private var endpoints: [Endpoint] = []
+        private var denied = false
+        private var generation = UUID()
+        private var observers: [UUID: @MainActor ([Endpoint], Bool) -> Void] = [:]
+
+        func observe(_ change: @escaping @MainActor ([Endpoint], Bool) -> Void) -> UUID {
+            let id = UUID()
+            observers[id] = change
+            if browser == nil { start() }
+            Task { [weak self] in
+                guard let self, let observer = observers[id] else { return }
+                observer(endpoints, denied)
+            }
+            return id
+        }
+
+        func remove(_ id: UUID) {
+            observers[id] = nil
+            if observers.isEmpty {
+                browser?.cancel()
+                browser = nil
+                endpoints = []
+            }
+        }
+
+        private func start() {
+            let generation = UUID()
+            self.generation = generation
+            let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_homespun._tcp", domain: nil), using: .tcp)
+            browser.browseResultsChangedHandler = { [weak self] results, _ in
+                let endpoints = results.compactMap { result -> Endpoint? in
+                    guard case .service(let name, _, _, _) = result.endpoint else { return nil }
+                    let fingerprint: ServerKeyFingerprint?
+                    if case .bonjour(let record) = result.metadata {
+                        fingerprint = record["fp"].flatMap(ServerKeyFingerprint.init(base64url:))
+                    } else { fingerprint = nil }
+                    return (name, result.endpoint, fingerprint)
+                }
+                Task { @MainActor in
+                    guard let self, self.browser != nil, self.generation == generation else { return }
+                    self.endpoints = endpoints
+                    self.publish()
+                }
+            }
+            browser.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor in
+                    guard let self, self.browser != nil, self.generation == generation else { return }
+                    switch state {
+                    case .ready: self.denied = false
+                    case .waiting(let error), .failed(let error):
+                        self.denied = ServerDiscovery.isPolicyDenied(error)
+                        if self.denied { UserDefaults.standard.set(false, forKey: "server.localNetworkGranted") }
+                    default: break
+                    }
+                    self.publish()
+                }
+            }
+            self.browser = browser
+            browser.start(queue: .main)
+        }
+
+        private func publish() {
+            for observer in Array(observers.values) { observer(endpoints, denied) }
+        }
     }
 
     /// Asks a server found at `url` what it runs on.

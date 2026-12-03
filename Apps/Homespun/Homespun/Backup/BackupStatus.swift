@@ -165,7 +165,22 @@ struct BackupStatusFacts: Sendable {
 }
 
 enum BackupStatusWords {
+    static func waitingTitle(_ wait: BackupStatus.Wait?, server: String) -> String? {
+        switch wait {
+        case .connection: "Waiting for \(server)"
+        case .serverBusy: "\(server) is busy"
+        default: nil
+        }
+    }
+
+    static func destination(wait: BackupStatus.Wait?, server: String) -> String {
+        waitingTitle(wait, server: server) ?? "Backing up to \(server)"
+    }
+
     static func title(_ status: BackupStatus, server: String) -> String {
+        if status.isActive, status.phase != .blocked, let waiting = waitingTitle(status.wait, server: server) {
+            return waiting
+        }
         let counts = status.counts
         switch status.phase {
         case .idle: return "Everything's up to date"

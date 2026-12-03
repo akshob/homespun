@@ -115,6 +115,7 @@ struct ServerClient: Sendable {
 
     func run<Value>(_ request: URLRequest, retrying: Bool = false,
                             _ operation: (URLSession, URLRequest) async throws -> Value) async throws -> Value {
+        if trust != .demo, !NetworkAvailability.shared.path.canReach(baseURL) { throw URLError(.notConnectedToInternet) }
         let current = connection.withLock { $0 }
         var request = try retarget(request, to: current.url)
         let authorization = request.value(forHTTPHeaderField: "Authorization")

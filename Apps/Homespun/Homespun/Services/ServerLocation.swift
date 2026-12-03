@@ -68,6 +68,8 @@ enum ServerLocation {
             return try JSONDecoder().decode([Candidate].self, from: data)
         }
         #endif
+        guard ServerDiscovery.hasLocalNetworkAccess, NetworkAvailability.shared.path.satisfied,
+              !NetworkAvailability.shared.path.cellularOnly else { return [] }
         let discovery = ServerDiscovery(describeOptions: false)
         discovery.start()
         defer { discovery.stop() }

@@ -183,8 +183,15 @@ struct ItemDetailsSheet: View {
             row("square.on.square", "A Homespun compact copy", "This iPhone has no record of where its original is.")
         case .waiting, .working:
             let step: String? = if case .working(let step)? = job { step } else { nil }
-            row("arrow.up.circle", "Backing up to \(server)", step ?? "Waiting to start")
-            row("iphone", "Original on this iPhone", "Only here until it's backed up.")
+            let waiting = job?.phase == .waiting && model.job.backupWait.map { $0 == .connection || $0 == .serverBusy } == true
+            row(waiting ? "clock" : "arrow.up.circle",
+                BackupStatusWords.destination(wait: waiting ? model.job.backupWait : nil, server: server),
+                waiting ? BackupStatusWords.detail(model.job.status, server: server) : step ?? "Waiting to start")
+            if model.job.compactInProgress.contains(cell.id) {
+                row("checkmark.shield", "Original on \(server)", "Its verified backup is independent of compact-copy processing.")
+            } else {
+                row("iphone", "Original on this iPhone", "Only here until it's backed up.")
+            }
         case .copyLater:
             if cell.legacy {
                 legacyRows

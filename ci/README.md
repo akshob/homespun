@@ -46,6 +46,11 @@ The scratch server uses two video workers; `VIDEO_WORKERS=1` reproduces a serial
 The existing Debug upload-pacing hook models 5 MB/s home Wi-Fi (`UPLOAD_PACING=1048576,200`);
 `UPLOAD_PACING=1048576,0` keeps localhost speed. Activity's `Backing up` card and the bottom
 accessory are checked separately: one remaining stable must not mask flicker in the other.
+`OUTAGE_SECONDS=60` opts into one mid-backup test-server shutdown and restart on the same
+data, port and TLS key (allowed range 30–120 seconds). The test additionally requires waiting
+grid badges, matching Activity/accessory waiting words and no more than the five permitted
+executing items showing working badges. Waiting screenshots/hierarchies and `outage.txt`
+record the outage. Discovery remains disabled: this measures fallback recovery, not Bonjour.
 
 `HOMESPUN_AGENT_SOURCE` and `HOMESPUN_AGENT_DD` select owned scratch paths.
 `HOMESPUN_UI_CLASS` selects a regression class (or class/method); `HOMESPUN_SEED_MODE=standard`
@@ -56,6 +61,45 @@ loopback-only pairing before launch. Active status identifiers are `job.progress
 `activity.now`; terminal Done uses `job.done` and `activity.done`, with `activity.phase`
 carrying the durable phase. The reproduction still requires constant totals, monotonic
 counts, complete verification, no attention/retry notice and no status gap over 1.5 seconds.
+
+### Backup connectivity and retry cadence
+
+The app shares one `NWPathMonitor` and one reference-counted Homespun Bonjour browser.
+Path recovery/interface changes, a resolved paired service (matching both its saved service
+name and pinned fingerprint hint), and returning to the foreground immediately clear device
+deferrals/backoff and kick uploads, bulk result discovery and server-info refresh. A Bonjour
+hint only wakes the existing client: it neither authorises credentials nor changes its address.
+Only the existing pinned-TLS relocation path can move credentials to a verified new address.
+
+No server requests start on an unsatisfied path. A cellular-only path also waits without
+requests for RFC 1918, CGNAT, IPv4/IPv6 link-local, IPv6 ULA and `.local` destinations.
+Wi-Fi, wired, VPN/other/unknown interfaces and public HTTPS names/IPs remain eligible.
+Already-running work is cancelled when a path becomes ineligible. A path event wakes it;
+there is no offline polling. Widgets do not contact the server.
+
+| Source | Eligible foreground cadence (delays after completion/failure) | Per-request timeout |
+|---|---|---|
+| Upload/finalization retry wake | 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
+| Bulk result feed/snapshot | 1, 2, 4, 8, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
+| Continued processing | Shares the same retry/discovery owners; waits on changes, no separate one-second network/CPU poll | Same requests as above |
+| Outbox commands/delivery acknowledgements | Due after 30, 60, 120, 240, 480, 960, 1920, then 3600 s, drained by bulk discovery (never faster than due) | Default 60 s |
+| Server information | On foreground, availability event, Automatic Mode or explicit screen refresh; coalesced, no production timer. One immediate confirmation of a known-good result is allowed | 12 s each; capability negotiation uses default 60 s when due (10 min cache) |
+| Address relocation | On connection failure, coalesced and at most once per 60 s; only after setup has observed granted Local Network access | Bonjour browse up to 6 s; service resolution up to 8 s; at most 16 candidates, each up to two 4 s unauthenticated pinned health probes |
+| Identity recovery (legacy/rotating key only) | Existing 60, 120, 240, 480, then 900 s backoff; the network gate still rejects ineligible paths | 6 s verification requests |
+| StatusPublisher | Change-driven, 2 s debounce; widget reloads at most every 30 s; unchanged watch context may resend after 15 min when publishing | **No server requests** |
+
+Fallback retry/discovery timers run only while foregrounded and the destination's path is
+eligible. Background opportunities may perform their admitted work but do not poll a missing
+server. Request timeouts also apply to any required unauthenticated TLS pin-gate health probe.
+Debug's explicit `-probeServerStatus` diagnostic polls every five seconds after completion;
+it is never enabled in normal builds.
+
+Background presence/relocation never initiates the Local Network permission prompt:
+it is enabled only after setup's explicit discovery has successfully resolved a service.
+Merely explaining the permission or starting a browser is not treated as consent. Manual/IP
+pairing without that evidence uses path events and fallback timers instead. The permission
+evidence is cleared on Bonjour policy denial. Bonjour browsing shares setup's existing browser
+and sends no token; no SSID entitlement or SSID collection is used.
 
 `ci/local/backup-perf.sh <read-only 35000-photo folder>` builds Profile/HomespunPerf into
 owned derived data, creates and deletes its own measured large-library simulator, checks five launch

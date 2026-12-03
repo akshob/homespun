@@ -135,6 +135,7 @@ import UIKit
         private var appendFailure: URLError.Code?
         private var changesFailure: URLError.Code?
         private var completedUploads = 0
+        private(set) var requestAttempts = 0
         private(set) var downloadsBeforeUploadsFinished: [Int] = []
         private var released: Bool
         private(set) var held = 0
@@ -142,13 +143,13 @@ import UIKit
         private(set) var admittedUploadIDs: [UUID] = []
         private(set) var appends: [(uploadID: UUID, offset: Int64, count: Int)] = []
 
-        init(_ base: any BackupRemote, delaysReady: Bool = false, delegatesMotion: Bool = false,
+        init(_ base: any BackupRemote, address: URL? = nil, delaysReady: Bool = false, delegatesMotion: Bool = false,
              chunkLimit: Int64? = nil, appendBarrier: OneShotBarrier? = nil,
              waitForReadyOnCompletion: Bool = false,
              appendFailure: URLError.Code? = nil,
              beforeVerify: @escaping @Sendable (BackupAPI.Version) async -> Void = { _ in }) {
             self.base = base
-            baseURL = base.baseURL
+            baseURL = address ?? base.baseURL
             released = !delaysReady
             self.delegatesMotion = delegatesMotion
             self.chunkLimit = chunkLimit
@@ -171,6 +172,7 @@ import UIKit
         func release() { released = true }
         func failNextChanges(_ code: URLError.Code) { changesFailure = code }
         func changes(after cursor: Int64, epoch: String) async throws -> BackupAPI.Changes {
+            requestAttempts += 1
             if let code = changesFailure {
                 changesFailure = nil
                 throw URLError(code)
@@ -184,7 +186,10 @@ import UIKit
             return page
         }
         func capabilities() async throws -> BackupAPI.Capabilities { try await base.capabilities() }
-        func submit(_ request: BackupAPI.Request) async throws -> BackupAPI.Receipt { delivery(try await base.submit(request)) }
+        func submit(_ request: BackupAPI.Request) async throws -> BackupAPI.Receipt {
+            requestAttempts += 1
+            return delivery(try await base.submit(request))
+        }
         func lookup(operationID: UUID) async throws -> [BackupAPI.Receipt] {
             try await base.lookup(operationID: operationID).map { delivery($0) }
         }
@@ -202,6 +207,7 @@ import UIKit
             return position
         }
         func append(_ bytes: Data, uploadID: UUID, offset: Int64) async throws -> Int64 {
+            requestAttempts += 1
             await appendBarrier?.pause()
             try Task.checkCancellation()
             if let code = appendFailure {
@@ -368,6 +374,7 @@ import UIKit
 
     private func withAdmissionJob(fixture supplied: Fixture? = nil,
         remote: @MainActor (any BackupRemote) -> any BackupRemote = { $0 },
+        job makeJob: @MainActor (AppSettings, CompactLedger) -> CompactJob = { CompactJob(settings: $0, ledger: $1) },
         _ exercise: @MainActor (Fixture, CompactJob, BackupBindingContext) async throws -> Void
     ) async throws {
         let fixture: Fixture
@@ -378,7 +385,7 @@ import UIKit
         try settings.finishPairing(serverURL: DemoServer.baseURL,
             response: .init(deviceID: "demo", token: client.token!, server: DemoServer.info),
             pins: .init(pins: [DemoServer.fingerprint], source: "demo"))
-        let job = CompactJob(settings: settings, ledger: fixture.ledger)
+        let job = makeJob(settings, fixture.ledger)
         defer {
             job.coordinator.admitted = { _, _ in }
             job.coordinator.changed = { _ in }
@@ -878,7 +885,214 @@ import UIKit
     private final class RetryTime: Sendable {
         private let date = Mutex(Date())
         func now() -> Date { date.withLock { $0 } }
-        func advance() { date.withLock { $0 = $0.addingTimeInterval(301) } }
+        func advance(_ seconds: TimeInterval = 301) { date.withLock { $0 = $0.addingTimeInterval(seconds) } }
+    }
+
+    @Test(arguments: [BackupStatus.Wait.connection, .serverBusy])
+    func deferredBadgesShareTheStatusGraceAndKeepExecutingItemsWorking(_ wait: BackupStatus.Wait) async throws {
+        let time = RetryTime(), statusClock = DiscoveryClock(), retryClock = DiscoveryClock(), barrier = OneShotBarrier(pauseAt: 2)
+        var controlled: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let remote = ControlledRemote($0, appendBarrier: barrier, appendFailure: .cannotConnectToHost)
+            controlled = remote
+            return remote
+        }, job: {
+            CompactJob(settings: $0, ledger: $1, retrySleep: { try await retryClock.sleep($0) },
+                retryNow: { time.now() }, statusNow: { time.now() }, statusSleep: { try await statusClock.sleep($0) })
+        }) { fixture, job, _ in
+            do {
+                job.setVisible(true)
+                let photo = try sample(fixture.session.library, "photo")
+                #expect(await job.enqueue([photo.id]) == [photo.id])
+                try await eventually { await retryClock.waiting == 1 && !job.isRunning }
+                if wait == .serverBusy { job.showQueueProblem(ServerClient.Failure(status: 503, message: "Busy")) }
+                #expect(job.states[photo.id]?.phase == .working && job.backupWait == nil)
+                time.advance(4)
+                await job.coordinator.changed([])
+                try await eventually { await statusClock.waiting > 0 }
+                #expect(job.states[photo.id]?.phase == .working && job.backupWait == nil)
+                time.advance(2)
+                #expect(await statusClock.advance())
+                try await eventually { job.backupWait == wait && job.states[photo.id]?.phase == .waiting }
+                #expect(LibraryState.badge(job: job.states[photo.id], backedUp: false) == .waiting)
+                #expect(BackupStatusWords.destination(wait: job.backupWait, server: "polonium")
+                    == BackupStatusWords.title(job.status, server: "polonium"))
+                #expect(BackupStatusWords.title(job.status, server: "polonium") == (wait == .connection ? "Waiting for polonium" : "polonium is busy"))
+                let id = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first?.id)
+                #expect(!job.coordinator.isWorking(id))
+                time.advance()
+                #expect(await retryClock.advance())
+                try await eventually { await barrier.arrivals == 2 && job.coordinator.isWorking(id) }
+                #expect(job.backupWait == wait && job.states[photo.id]?.phase == .working)
+                #expect(LibraryState.badge(job: job.states[photo.id], backedUp: false) == .working)
+                await barrier.release()
+                try await eventually { job.states[photo.id]?.phase == .saved }
+                time.advance(2)
+                if await statusClock.waiting > 0 { _ = await statusClock.advance() }
+                try await eventually { job.backupWait == nil }
+                #expect(await controlled?.admittedUploadIDs.count == 1)
+            } catch {
+                await barrier.release()
+                throw error
+            }
+        }
+    }
+
+    @Test func aBriefConnectionBlipNeverChangesTheBadge() async throws {
+        let time = RetryTime(), clock = DiscoveryClock()
+        try await withAdmissionJob(job: {
+            CompactJob(settings: $0, ledger: $1, statusNow: { time.now() }, statusSleep: { try await clock.sleep($0) })
+        }) { fixture, job, context in
+            let photo = try sample(fixture.session.library, "photo")
+            let batch = try await job.ledger.store.admit([photo.id], namespace: job.ledger.namespace,
+                bindingID: context.binding.id, profile: .standard, compact: true)
+            let id = try #require(batch.operationIDs.first)
+            let lease = try #require(try await job.ledger.store.claim(id, stage: .preparation))
+            await job.coordinator.changed([id])
+            try await eventually { job.states[photo.id]?.phase == .working }
+            job.showQueueProblem(URLError(.cannotConnectToHost))
+            time.advance(4)
+            job.queueRecovered()
+            await job.coordinator.changed([id])
+            try await eventually { job.status.wait == nil }
+            #expect(job.states[photo.id]?.phase == .working)
+            #expect(BackupStatusWords.destination(wait: job.backupWait, server: "polonium") == "Backing up to polonium")
+            try await job.ledger.store.deferLease(lease)
+        }
+    }
+
+    private final class TestNetwork: NetworkAvailabilitySource, Sendable {
+        private struct State {
+            var path = NetworkPath(satisfied: true)
+            var observers: [UUID: @Sendable (NetworkPath) -> Void] = [:]
+        }
+        private let state = Mutex(State())
+        var path: NetworkPath { state.withLock { $0.path } }
+        func observe(_ change: @escaping @Sendable (NetworkPath) -> Void) -> UUID {
+            let id = UUID()
+            state.withLock { $0.observers[id] = change }
+            return id
+        }
+        func removeObserver(_ id: UUID) { state.withLock { $0.observers[id] = nil } }
+        func send(_ path: NetworkPath) {
+            let observers = state.withLock { $0.path = path; return Array($0.observers.values) }
+            for observer in observers { observer(path) }
+        }
+    }
+
+    private final class TestPresence: ServerPresenceSource {
+        var observers: [UUID: @MainActor (ServerDiscovery.Found) -> Void] = [:]
+        func observe(_ sighting: @escaping @MainActor (ServerDiscovery.Found) -> Void) -> UUID? {
+            let id = UUID()
+            observers[id] = sighting
+            return id
+        }
+        func removeObserver(_ id: UUID) { observers[id] = nil }
+        func send(_ found: ServerDiscovery.Found) { for observer in Array(observers.values) { observer(found) } }
+    }
+
+    @Test(arguments: [false, true])
+    func unavailablePathsMakeNoRequestsAndPathEventsResumeImmediately(cellularOnly: Bool) async throws {
+        let network = TestNetwork(), retryClock = DiscoveryClock()
+        var controlled: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let remote = ControlledRemote($0, address: URL(string: "https://192.168.10.2:8890"),
+                appendFailure: .cannotConnectToHost)
+            controlled = remote
+            return remote
+        }, job: { CompactJob(settings: $0, ledger: $1, retrySleep: { try await retryClock.sleep($0) }, network: network) }) { fixture, job, context in
+            let remote = try #require(controlled)
+            network.send(.init(satisfied: cellularOnly, cellularOnly: cellularOnly))
+            try await eventually { !job.isRunning }
+            let before = await remote.requestAttempts
+            job.setVisible(true)
+            let photo = try sample(fixture.session.library, "photo")
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            await job.coordinator.changed([])
+            try await eventually { job.states[photo.id] != nil }
+            #expect(await remote.requestAttempts == before)
+            network.send(.init(satisfied: true))
+            try await eventually { await retryClock.waiting == 1 }
+            let deferred = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first)
+            #expect(deferred.notBefore != nil)
+            let attempts = await remote.requestAttempts
+            #expect(await retryClock.intervals.count == 1)
+            // A second satisfied update models joining Wi-Fi or changing gateway/VPN without an offline interval.
+            network.send(.init(satisfied: true))
+            try await eventually { job.states[photo.id]?.phase == .saved }
+            #expect(await remote.requestAttempts > attempts)
+            #expect(await retryClock.waiting == 0)
+            #expect(job.bindingContext?.binding.id == context.binding.id)
+        }
+    }
+
+    @Test func onlyThePairedPinnedBonjourServiceWakesADeferredUpload() async throws {
+        let network = TestNetwork(), presence = TestPresence(), clock = DiscoveryClock()
+        var controlled: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let remote = ControlledRemote($0, appendFailure: .cannotConnectToHost)
+            controlled = remote
+            return remote
+        }, job: {
+            CompactJob(settings: $0, ledger: $1, retrySleep: { try await clock.sleep($0) }, network: network, presence: presence)
+        }) { fixture, job, _ in
+            job.setVisible(true)
+            let photo = try sample(fixture.session.library, "photo"), remote = try #require(controlled)
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await eventually { await clock.waiting == 1 }
+            let attempts = await remote.requestAttempts
+            let name = try #require(job.settings.bonjourServiceName)
+            let untrusted = try #require(ServerKeyFingerprint(bytes: Data(repeating: 9, count: 32)))
+            presence.send(.init(name: name, url: URL(string: "https://unknown.local:8890"), fingerprintHint: untrusted))
+            presence.send(.init(name: "Unknown", url: DemoServer.baseURL, fingerprintHint: DemoServer.fingerprint))
+            presence.send(.init(name: name, url: DemoServer.baseURL))
+            #expect(await remote.requestAttempts == attempts)
+            #expect(await clock.waiting == 1)
+            #expect(job.settings.serverURL == DemoServer.baseURL)
+            presence.send(.init(name: name, url: URL(string: "https://new-address.local:8890"), fingerprintHint: DemoServer.fingerprint))
+            try await eventually { job.states[photo.id]?.phase == .saved }
+            #expect(await clock.waiting == 0)
+            #expect(await remote.admittedUploadIDs.count == 1)
+            #expect(job.settings.serverURL == DemoServer.baseURL)
+            job.setVisible(false)
+            #expect(presence.observers.isEmpty)
+        }
+
+        @Test(arguments: [
+            NetworkPath(satisfied: true, interfaces: [.wifi]),
+            .init(satisfied: true, interfaces: [.cellular, .other]),
+            .init(satisfied: true, interfaces: [.wired]),
+            .init(satisfied: true, interfaces: [])
+        ]) func possiblyReachableLocalPathsDoAttemptRequests(_ path: NetworkPath) async throws {
+            let network = TestNetwork()
+            var controlled: ControlledRemote?
+            try await withAdmissionJob(remote: {
+                let remote = ControlledRemote($0, address: URL(string: "https://192.168.10.2:8890"))
+                controlled = remote
+                return remote
+            }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
+                network.send(path)
+                let photo = try sample(fixture.session.library, "photo")
+                let attempts = await controlled?.requestAttempts ?? 0
+                job.setVisible(true)
+                #expect(await job.enqueue([photo.id]) == [photo.id])
+                try await eventually { job.states[photo.id]?.phase == .saved }
+                #expect(await controlled?.requestAttempts ?? 0 > attempts)
+            }
+        }
+
+        @Test func aPublicHTTPSNameBacksUpOverCellular() async throws {
+            let network = TestNetwork()
+            try await withAdmissionJob(remote: {
+                ControlledRemote($0, address: URL(string: "https://photos.example.com"))
+            }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
+                network.send(.init(satisfied: true, interfaces: [.cellular]))
+                let photo = try sample(fixture.session.library, "photo")
+                job.setVisible(true)
+                #expect(await job.enqueue([photo.id]) == [photo.id])
+                try await eventually { job.states[photo.id]?.phase == .saved }
+            }
+        }
     }
 
     @Test(arguments: [URLError.Code.networkConnectionLost, .notConnectedToInternet, .timedOut,

@@ -146,6 +146,10 @@ final class ResultSync {
     func retire() {
         retired = true
         generation &+= 1
+        cancel()
+    }
+
+    func cancel() {
         for run in runs.values { run.task.cancel() }
     }
 

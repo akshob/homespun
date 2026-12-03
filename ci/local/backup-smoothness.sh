@@ -10,6 +10,9 @@ cd "$BASE"
 PHOTO_DIR=${1:?Pass a read-only folder of synthetic JPGs}
 PORT=${2:-8890}
 [[ $PORT == 889[0-9] ]] || { print -u2 "Only ports 8890–8899 are allowed."; exit 2; }
+OUTAGE_SECONDS=${OUTAGE_SECONDS:-0}
+[[ $OUTAGE_SECONDS == <-> ]] && (( OUTAGE_SECONDS == 0 || OUTAGE_SECONDS >= 30 && OUTAGE_SECONDS <= 120 )) \
+    || { print -u2 "OUTAGE_SECONDS must be 0 (off) or 30–120."; exit 2; }
 ROOT=${HOMESPUN_AGENT_SOURCE:-$BASE/src}
 DD=${HOMESPUN_AGENT_DD:-$BASE/dd}
 CLASS=${HOMESPUN_UI_CLASS:-BackupSmoothnessUITests}
@@ -167,6 +170,7 @@ TEST_RUNNER_HOMESPUN_PAIR_LINK="$LINK" \
 TEST_RUNNER_HOMESPUN_REMOVE=1 \
 TEST_RUNNER_HOMESPUN_RECENT="$RECENT" \
 TEST_RUNNER_HOMESPUN_SMOOTH_UPLOAD_PACING="${UPLOAD_PACING:-1048576,200}" \
+TEST_RUNNER_HOMESPUN_SMOOTH_OUTAGE="$OUTAGE_SECONDS" \
     xcodebuild test-without-building -xctestrun "$SPEC" \
     -destination "id=$SIM" -resultBundlePath "$RESULT/BackupSmoothness.xcresult" \
     "-only-testing:HomespunUITests/$CLASS" \
@@ -197,6 +201,31 @@ if [[ ${TRACE_QUEUE_ERRORS:-0} == 1 ]]; then
             sleep 0.5
         done
     ) > "$RESULT/trace-watch.log" 2>&1 & TRACEWATCH=$!
+fi
+if (( OUTAGE_SECONDS > 0 )); then
+    started=0
+    for attempt in {1..240}; do
+        kill -0 "$TESTPID" 2>/dev/null || break
+        if grep -q '^SMOOTH ' "$RESULT/xcodebuild.log"; then started=1; break; fi
+        sleep 0.5
+    done
+    (( started )) || { print -u2 "Backup did not start before the outage deadline."; exit 2; }
+    children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
+    stop_test_server "$SERVER"; SERVER=""
+    for pid in "${children[@]}"; do [[ -n $pid ]] && stop_test_server "$pid"; done
+    print -r -- "stopped $(date -u +%s)" >> "$RESULT/outage.txt"
+    sleep "$OUTAGE_SECONDS"
+    "$SERVER_BIN" serve >> "$RESULT/server.log" 2>&1 & SERVER=$!
+    print -r -- "$SERVER" > "$RESULT/server-pid.txt"
+    ready=0
+    for attempt in {1..60}; do
+        kill -0 "$SERVER"
+        if [[ $(curl -sk --pinnedpubkey "$PIN" --max-time 2 -o /dev/null -w '%{http_code}' \
+            "https://127.0.0.1:$PORT/api/v1/health") == 200 ]]; then ready=1; break; fi
+        sleep 0.5
+    done
+    (( ready )) || { print -u2 "Test server did not recover."; exit 2; }
+    print -r -- "ready $(date -u +%s)" >> "$RESULT/outage.txt"
 fi
 exitCode=0
 wait "$TESTPID" || exitCode=$?

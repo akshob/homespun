@@ -86,6 +86,9 @@ final class CompactJob {
     /// The grid observes this coarse projection, not every progress tick of the run.
     private(set) var backupHint: String?
     private(set) var backupActive = false
+    private(set) var backupWait: BackupStatus.Wait?
+    @ObservationIgnored private let statusNow: @Sendable () -> Date
+    @ObservationIgnored private let statusSleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var statusDeadline: Task<Void, Never>?
     @ObservationIgnored private var statusUpdate: Task<Void, Never>?
     @ObservationIgnored private var statusUpdatedAt = Date.distantPast
@@ -172,12 +175,23 @@ final class CompactJob {
     init(settings: AppSettings, ledger: CompactLedger = CompactLedger(), compactor: (any Compacting)? = nil,
          discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          retrySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-         retryNow: @escaping @Sendable () -> Date = { Date() }) {
+         retryNow: @escaping @Sendable () -> Date = { Date() },
+         statusNow: @escaping @Sendable () -> Date = { Date() },
+         statusSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         network: (any NetworkAvailabilitySource)? = nil,
+         presence: (any ServerPresenceSource)? = nil) {
         self.settings = settings
         self.ledger = ledger
+        self.statusNow = statusNow
+        self.statusSleep = statusSleep
         suppliedCompactor = compactor
         coordinator = BackupCoordinator(store: ledger.store, photos: settings.photos, namespace: ledger.namespace,
-                                        discoverySleep: discoverySleep, retrySleep: retrySleep, retryNow: retryNow)
+            discoverySleep: discoverySleep, retrySleep: retrySleep, retryNow: retryNow,
+            network: network ?? (settings.isDemo ? nil : NetworkAvailability.shared),
+            presence: presence ?? (settings.isDemo ? nil : ServerPresence.shared))
+        coordinator.pairedService = { [weak settings] in
+            (settings?.bonjourServiceName, Set(settings?.pins?.pins ?? []))
+        }
         coordinator.changed = { [weak self] ids in self?.project(ids) }
         coordinator.admitted = { [weak self] ids, bindingID in
             guard let self, !self.retired, !self.suspended, let origin = self.activeOrigin,
@@ -240,7 +254,9 @@ final class CompactJob {
             }
             classifyProblem(error)
         case .itemFailed(_, let error): classifyProblem(error, itemFailed: true)
+        case .leaseStarted(let id): refreshWaitingProjection([id])
         case .leaseEnded(let id):
+            refreshWaitingProjection([id])
             if runProgress.current?.asset == projected[id]?.itemID {
                 runProgress.current = nil
                 currentMessage = ""
@@ -248,12 +264,17 @@ final class CompactJob {
             }
         case .syncFailed(let error): showQueueProblem(error)
         case .recovered: queueRecovered()
+        case .availabilityChanged:
+            Task { [weak self] in
+                guard let self, !retired, !suspended else { return }
+                await settings.refreshServerInfo()
+            }
         }
     }
 
     private func classifyProblem(_ error: any Error, itemFailed: Bool = false) {
         guard !retired else { return }
-        let now = Date()
+        let now = statusNow()
         switch BackupProblemClassifier.classify(error, itemFailed: itemFailed,
             spaceCanFreeItself: spaceCanFreeItself || activeLeases > 1,
             waitingSeconds: spaceStalledSince.map { now.timeIntervalSince($0) } ?? 0) {
@@ -273,13 +294,14 @@ final class CompactJob {
 
     private func recomputeStatus(force: Bool = false) {
         guard !retired, suppliedCompactor == nil else { return }
-        let now = Date()
+        let now = statusNow()
         // Only descriptive progress may wait; durable projections and new problems publish immediately.
         if !force, status.isVisible, statusProblem == status.problem,
            now.timeIntervalSince(statusUpdatedAt) < 1 {
             if statusUpdate == nil {
                 statusUpdate = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(1))
+                    guard let sleep = self?.statusSleep else { return }
+                    try? await sleep(.seconds(1))
                     guard !Task.isCancelled, let self else { return }
                     self.statusUpdate = nil
                     self.recomputeStatus(force: true)
@@ -329,6 +351,11 @@ final class CompactJob {
             current: current, transient: transient, problem: problem, preparing: preparing > 0,
             paused: isPaused, progressBlocked: allDeferred && activeLeases == 0), previous: status, now: now)
         status = derived.status
+        let previousWait = backupWait
+        if backupWait != status.wait { backupWait = status.wait }
+        if Self.isServerWait(previousWait) != Self.isServerWait(backupWait) {
+            refreshWaitingProjection(Set(currentOperationByItem.values))
+        }
         if PerfMonitor.shared.enabled { PerfMonitor.shared.framePhase = status.phase.rawValue }
         if backupActive != status.isActive { backupActive = status.isActive }
         if backupHint != status.problem?.title { backupHint = status.problem?.title }
@@ -340,9 +367,10 @@ final class CompactJob {
         }
         if let next {
             statusDeadline = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(max(0.01, next.timeIntervalSinceNow)))
+                guard let sleep = self?.statusSleep else { return }
+                try? await sleep(.seconds(max(0.01, next.timeIntervalSince(now))))
                 guard !Task.isCancelled else { return }
-                self?.recomputeStatus()
+                self?.recomputeStatus(force: true)
             }
         }
         if status.phase.usesDevice, !suspended, !settings.isDemo {
@@ -494,7 +522,8 @@ final class CompactJob {
             projected[operation.id] = operation
             statusMembers[operation.id] = BackupStatusFacts.member(operation, kept: kept.contains(operation.itemID),
                 isVideo: operation.manifest?.kind == .video || descriptions[operation.itemID]?.symbol == PhotoLibrary.Kind.video.symbol)
-            var state = Self.project(operation, kept: kept.contains(operation.itemID))
+            var state = Self.project(operation, kept: kept.contains(operation.itemID),
+                                     wait: backupWait, executing: coordinator.isWorking(operation.id))
             if case .saved(let original, _) = state, let bytes = compactBytes[operation.id] {
                 state = .saved(originalBytes: original, compactBytes: bytes)
             }
@@ -589,7 +618,24 @@ final class CompactJob {
         }
     }
 
-    static func project(_ operation: BackupStore.Operation, kept: Bool) -> State {
+    private static func isServerWait(_ wait: BackupStatus.Wait?) -> Bool {
+        wait == .connection || wait == .serverBusy
+    }
+
+    private func refreshWaitingProjection(_ ids: Set<UUID>) {
+        for id in ids {
+            guard let operation = projected[id], currentOperationByItem[operation.itemID] == id,
+                  let index = positions[id], items[index].state.isOpen else { continue }
+            let state = Self.project(operation, kept: false, wait: backupWait, executing: coordinator.isWorking(id))
+            guard state.phase != items[index].state.phase else { continue }
+            items[index].state = state
+            states[operation.itemID] = state
+            noteChange(operation.itemID, state)
+        }
+    }
+
+    static func project(_ operation: BackupStore.Operation, kept: Bool,
+                        wait: BackupStatus.Wait? = nil, executing: Bool = false) -> State {
         if operation.delivery == .importedVerified, let manifest = operation.manifest {
             return .saved(originalBytes: manifest.resources.reduce(0) { $0 + $1.size },
                           compactBytes: operation.receipt?.derivative?.resources.reduce(0) { $0 + $1.size } ?? 0)
@@ -603,11 +649,13 @@ final class CompactJob {
             if operation.compact == .failed { return .failed(operation.receipt?.message ?? "The server couldn't make the compact copy. Its original backup remains.") }
             if !operation.wantsCompact { return .backedUp(originalBytes: operation.manifest?.resources.reduce(0) { $0 + $1.size } ?? 0) }
             if operation.compact != .ready { return .processing("Original backed up; compact copy processing on the server.") }
+            if isServerWait(wait), !executing { return .waiting }
             return .working(operation.problem?.message ?? "Saving compact copy")
         }
         if operation.backup == .blocked || operation.backup == .failed { return .failed(operation.problem?.message ?? "This backup needs attention.") }
         // A durable stage survives lease handoffs; local execution ownership is tracked separately.
-        if operation.lease != nil || operation.backup != .selected {
+        if operation.lease != nil || operation.backup != .selected || executing {
+            if isServerWait(wait), !executing { return .waiting }
             return .working(operation.problem?.message ?? "Backing up original")
         }
         return .waiting
@@ -781,6 +829,7 @@ final class CompactJob {
         status = BackupStatus()
         backupHint = nil
         backupActive = false
+        backupWait = nil
         statusDeadline?.cancel()
         statusUpdate?.cancel()
         statusUpdate = nil
