@@ -98,6 +98,8 @@ Fallback retry timers run only while foregrounded and the destination's path is 
 Background opportunities may perform their admitted work and healthy result discovery, but
 do not poll a missing server. The continued task's one-second system-progress update is local,
 not a network poll. Request timeouts also apply to any required unauthenticated TLS pin-gate health probe.
+Terminal discovery problems yield the continued opportunity for review instead of immediately
+restarting a stopped discovery owner.
 Debug's explicit `-probeServerStatus` diagnostic polls every five seconds after completion;
 it is never enabled in normal builds.
 Legacy identity relocation, when needed, considers at most eight Bonjour candidates using the

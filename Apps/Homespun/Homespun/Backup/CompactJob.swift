@@ -756,7 +756,7 @@ final class CompactJob {
     func runOpportunity(continuous: Bool = false) async throws {
         guard !settings.needsBackupUpdate else { return }
         try await ensureContext()
-        try await coordinator.runOpportunity(continuous: continuous, keepWaiting: { self.status.isActive })
+        try await coordinator.runOpportunity(continuous: continuous, keepWaiting: { self.status.isActive && self.status.problem == nil })
     }
 
     func setVisible(_ visible: Bool) {

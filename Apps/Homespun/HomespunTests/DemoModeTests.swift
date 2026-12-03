@@ -140,7 +140,7 @@ import UIKit
         private let appendBarrier: OneShotBarrier?
         private let appendFailure: URLError.Code?
         private var appendFailures: Int
-        private var changesFailure: URLError.Code?
+        private var changesFailure: (any Error)?
         private var completedUploads = 0
         private(set) var requestAttempts = 0
         private(set) var downloadsBeforeUploadsFinished: [Int] = []
@@ -179,12 +179,13 @@ import UIKit
         }
 
         func release() { released = true }
-        func failNextChanges(_ code: URLError.Code) { changesFailure = code }
+        func failNextChanges(_ code: URLError.Code) { changesFailure = URLError(code) }
+        func failNextChanges(_ failure: ServerClient.Failure) { changesFailure = failure }
         func changes(after cursor: Int64, epoch: String) async throws -> BackupAPI.Changes {
             requestAttempts += 1
-            if let code = changesFailure {
+            if let failure = changesFailure {
                 changesFailure = nil
-                throw URLError(code)
+                throw failure
             }
             var page = try await base.changes(after: cursor, epoch: epoch)
             if !released, page.changes.contains(where: { $0.receipt.compact == .ready }) {
@@ -614,6 +615,36 @@ import UIKit
             #expect(operation.notBefore != nil && job.hasPendingWork && job.queueProblem == nil)
             #expect(await clock.intervals.isEmpty)
             try await eventually { await discoveryClock.waiting == 0 }
+        }
+    }
+
+    @Test func aTerminalDiscoveryFailureEndsAContinuedOpportunityWithoutRestartingIt() async throws {
+        let clock = DiscoveryClock()
+        var remote: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let controlled = ControlledRemote($0, delaysReady: true)
+            remote = controlled
+            return controlled
+        }, job: { CompactJob(settings: $0, ledger: $1, discoverySleep: { try await clock.sleep($0) }) }) { fixture, job, _ in
+            let photo = try sample(fixture.session.library, "photo"), controlled = try #require(remote)
+            job.setVisible(true)
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            var ended = false
+            let opportunity = Task {
+                defer { ended = true }
+                try await job.runOpportunity(continuous: true)
+            }
+            defer { opportunity.cancel() }
+            try await eventually { await clock.waiting == 1 && job.retainedCount == 1 && !job.isRunning }
+            let attempts = await controlled.requestAttempts
+            await controlled.failNextChanges(ServerClient.Failure(status: 409, message: "History changed",
+                code: BackupAPI.ErrorCode.historyChanged))
+            #expect(await clock.advance())
+            try await eventually { ended }
+            try await opportunity.value
+            #expect(job.status.problem?.action == .updateServer)
+            #expect(await controlled.requestAttempts == attempts + 1)
+            #expect(await clock.waiting == 0)
         }
     }
 
