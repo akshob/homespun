@@ -67,8 +67,9 @@ final class NetworkAvailability: NetworkAvailabilitySource, Sendable {
                 (.loopback, .loopback), (.other, .other)
             ]
             var interfaces = Set(types.filter { path.usesInterfaceType($0.0) }.map(\.1))
+            // A split-tunnel VPN may not carry the default path but can still reach a private server.
             if path.availableInterfaces.contains(where: { interface in
-                !types.contains(where: { $0.0 == interface.type }) && path.usesInterfaceType(interface.type)
+                interface.type == .other || !types.contains(where: { $0.0 == interface.type })
             }) { interfaces.insert(.other) }
             let value = NetworkPath(satisfied: path.status == .satisfied, interfaces: interfaces)
             let observers = state.withLock {
