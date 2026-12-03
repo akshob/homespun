@@ -539,12 +539,17 @@ import UIKit
 
     @Test func oneContinuedOpportunitySurvivesRetryAndServerOnlyWork() async throws {
         var remote: ControlledRemote?
+        let clock = DiscoveryClock(), statusClock = DiscoveryClock(), time = RetryTime()
         try await withAdmissionJob(remote: { base in
             let controlled = ControlledRemote(base, delaysReady: true, appendFailure: .timedOut)
             remote = controlled
             return controlled
+        }, job: {
+            CompactJob(settings: $0, ledger: $1, retrySleep: { try await clock.sleep($0) },
+                retryNow: { time.now() }, statusNow: { time.now() }, statusSleep: { try await statusClock.sleep($0) })
         }) { fixture, job, _ in
             let controlled = try #require(remote), photo = try sample(fixture.session.library, "photo")
+            job.setVisible(true)
             #expect(await job.enqueue([photo.id]) == [photo.id])
             var ended = false
             let opportunity = Task {
@@ -552,14 +557,63 @@ import UIKit
                 try await job.runOpportunity(continuous: true)
             }
             defer { opportunity.cancel() }
-            try await eventually { job.waitingForServer && !job.isRunning }
+            try await eventually { await clock.waiting == 1 && job.waitingForServer && !job.isRunning }
             #expect(job.status.isActive && !ended && job.queueProblem == nil)
-            try await eventually { job.status.phase == .waitingForServer }
+            time.advance(6)
+            #expect(await clock.advance())
+            try await eventually { job.retainedCount == 1 && !job.isRunning }
+            time.advance(4)
+            try await eventually {
+                await statusClock.advanceAll()
+                return job.status.phase == .waitingForServer
+            }
             #expect(!job.isRunning && !ended && job.status.counts.originalsSafe == 1)
             await controlled.release()
             try await opportunity.value
             try await eventually { job.status.phase == .done }
             #expect(ended && job.status.counts.copiesSaved == 1 && job.queueProblem == nil)
+        }
+    }
+
+    @Test func aHealthyContinuedBackgroundOpportunityStillDiscoversAndSavesResults() async throws {
+        var remote: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let controlled = ControlledRemote($0, delaysReady: true)
+            remote = controlled
+            return controlled
+        }) { fixture, job, _ in
+            let photo = try sample(fixture.session.library, "photo"), controlled = try #require(remote)
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            var ended = false
+            let opportunity = Task {
+                defer { ended = true }
+                try await job.runOpportunity(continuous: true)
+            }
+            defer { opportunity.cancel() }
+            try await eventually { await controlled.held > 0 && job.retainedCount == 1 }
+            #expect(!ended && !job.coordinator.isForegroundActive)
+            await controlled.release()
+            try await opportunity.value
+            try await eventually { job.status.phase == .done }
+            #expect(job.status.counts.copiesSaved == 1 && job.queueProblem == nil)
+        }
+    }
+
+    @Test func aContinuedBackgroundOpportunityYieldsInsteadOfRetryingAMissingServer() async throws {
+        let clock = DiscoveryClock(), discoveryClock = DiscoveryClock()
+        try await withAdmissionJob(remote: {
+            ControlledRemote($0, appendFailure: .cannotConnectToHost)
+        }, job: {
+            CompactJob(settings: $0, ledger: $1, discoverySleep: { try await discoveryClock.sleep($0) },
+                retrySleep: { try await clock.sleep($0) })
+        }) { fixture, job, _ in
+            let photo = try sample(fixture.session.library, "photo")
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await job.runOpportunity(continuous: true)
+            let operation = try #require(try await job.ledger.store.currentOperations([photo.id], namespace: job.ledger.namespace).first)
+            #expect(operation.notBefore != nil && job.hasPendingWork && job.queueProblem == nil)
+            #expect(await clock.intervals.isEmpty)
+            try await eventually { await discoveryClock.waiting == 0 }
         }
     }
 
@@ -1140,7 +1194,14 @@ import UIKit
             } else {
                 presence.send(.init(name: name, url: URL(string: "https://new-address.local:8890"), fingerprintHint: DemoServer.fingerprint))
             }
-            try await eventually { job.states[photo.id]?.phase == .saved }
+            try await eventually {
+                let waiting = await clock.waiting
+                return job.retainedCount == 1 && waiting == 0
+            }
+            try await eventually {
+                await discoveryClock.advanceAll()
+                return job.states[photo.id]?.phase == .saved
+            }
             #expect(await clock.waiting == 0)
             #expect(Set(await remote.admittedUploadIDs).count == 1)
             #expect(job.settings.serverURL == DemoServer.baseURL)

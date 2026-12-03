@@ -54,9 +54,13 @@ final class BackupCoordinator {
     private var availabilityWork: Task<Void, Never>?
     private var opportunityWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var discoveryImmediately = false
+    private var backgroundConnectionFailed = false
     private var networkAvailable: Bool {
         guard let network else { return true }
         return context.map { network.path.canReach($0.remote.baseURL) } ?? network.path.satisfied
+    }
+    private var discoveryAllowed: Bool {
+        networkAvailable && (visible || backgroundOpportunities > 0 && !backgroundConnectionFailed)
     }
     private var retryWake: RetryWake?
     private var retryAttempts: [UUID: Int] = [:]
@@ -168,6 +172,7 @@ final class BackupCoordinator {
                       let context, !Task.isCancelled else { return }
                 try await store.clearDeferrals(bindingID: context.binding.id)
                 retryAttempts = [:]
+                backgroundConnectionFailed = false
                 drive()
                 scheduleDiscovery(immediate: true)
             } catch {
@@ -322,6 +327,7 @@ final class BackupCoordinator {
             throw error
         }
         if !retired, !suspended, self.context?.binding.id == context.binding.id, retryAttempts.isEmpty { event(.recovered) }
+        backgroundConnectionFailed = false
         drive()
         scheduleDiscovery()
     }
@@ -356,7 +362,8 @@ final class BackupCoordinator {
     }
 
     private func drive() {
-        guard !retired, !suspended, !schedulingPaused, networkAvailable, visible || backgroundOpportunities > 0,
+        guard !retired, !suspended, !schedulingPaused, networkAvailable, visible || !backgroundConnectionFailed,
+              visible || backgroundOpportunities > 0,
               context != nil, workspace != nil else { return }
         guard driver == nil else { driveAgain = true; return }
         let mine = generation
@@ -385,9 +392,11 @@ final class BackupCoordinator {
                         }
                         for operation in operations {
                             guard slots > 0, !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
+                                  visible || !backgroundConnectionFailed,
                                   visible || backgroundOpportunities > 0, !Task.isCancelled else { break }
                             guard let lease = try await store.claim(operation.id, stage: stage) else { continue }
-                            guard !retired, !suspended, !schedulingPaused, generation == mine,
+                            guard !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
+                                  visible || !backgroundConnectionFailed, !Task.isCancelled,
                                   visible || backgroundOpportunities > 0, self.context?.binding.id == context.binding.id else {
                                 try await store.deferLease(lease)
                                 continue
@@ -428,6 +437,7 @@ final class BackupCoordinator {
                 if lease.stage != .preparation, !retired, !suspended, generation == mine {
                     let reconnected = (retryAttempts.removeValue(forKey: operation.id) ?? 0) > 0
                     if reconnected {
+                        backgroundConnectionFailed = false
                         event(.recovered)
                         wakeForAvailability()
                     } else if retryAttempts.isEmpty { event(.recovered) }
@@ -443,6 +453,8 @@ final class BackupCoordinator {
                         AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) deferred \(delay, privacy: .public)s: \(String(describing: space), privacy: .public)")
                         event(.deferred(operation.id, lease.stage, error))
                     } else if ServerClient.isTransient(error) {
+                        backgroundConnectionFailed = true
+                        if !visible { discovery?.task.cancel() }
                         let attempt = retryAttempts[operation.id, default: 0]
                         let delays: [TimeInterval] = [5, 15, 30, 60, 120]
                         retryAttempts[operation.id] = min(attempt + 1, delays.count - 1)
@@ -690,7 +702,7 @@ final class BackupCoordinator {
     }
 
     private func scheduleDiscovery(immediate: Bool = false) {
-        guard visible, networkAvailable, !retired, !suspended, context != nil else { return }
+        guard discoveryAllowed, !retired, !suspended, context != nil else { return }
         guard availabilityWork == nil || immediate else { discoveryAgain = true; return }
         if immediate { discoveryImmediately = true }
         guard discovery == nil else { discoveryAgain = true; return }
@@ -701,13 +713,14 @@ final class BackupCoordinator {
             defer {
                 if discovery?.id == id {
                     discovery = nil
-                    if restart, discoveryAgain, visible, !retired, !suspended, generation == mine { scheduleDiscovery() }
+                    if restart, discoveryAgain, discoveryAllowed, !retired, !suspended, generation == mine { scheduleDiscovery() }
                 }
+                signalOpportunityChange()
             }
             let delays = [1, 2, 4, 8, 15, 30]
             let retryDelays = [5, 15, 30, 60, 120]
             var attempt = 0, failures = 0
-            while !retired, visible, networkAvailable, !suspended, generation == mine {
+            while !retired, discoveryAllowed, !suspended, generation == mine {
                 do {
                     try Task.checkCancellation()
                     discoveryAgain = false
@@ -724,18 +737,20 @@ final class BackupCoordinator {
                             : retryDelays[min(failures - 1, retryDelays.count - 1)]
                         try await discoverySleep(.seconds(delay))
                     }
-                    guard !retired, visible, networkAvailable, !suspended, generation == mine,
+                    guard !retired, discoveryAllowed, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     try await sync.synchronize(context)
-                    guard !retired, visible, !suspended, generation == mine,
+                    guard !retired, discoveryAllowed, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     failures = 0
+                    backgroundConnectionFailed = false
                     if retryAttempts.isEmpty { event(.recovered) }
                     drive()
                     signalOpportunityChange()
                 } catch {
                     if Task.isCancelled { return }
                     if error is CancellationError { continue }
+                    backgroundConnectionFailed = true
                     AppLog.job.notice("backup discovery retry: \(Telemetry.Event.code(error), privacy: .public)")
                     event(.syncFailed(error))
                     if let failure = error as? ServerClient.Failure,
@@ -929,6 +944,7 @@ final class BackupCoordinator {
         defer {
             backgroundOpportunities -= 1
             opportunityIDs.remove(id)
+            if !visible, backgroundOpportunities == 0 { discovery?.task.cancel() }
             if visible, !suspended { drive() }
         }
         do {
@@ -941,9 +957,10 @@ final class BackupCoordinator {
                     let work = active.values.map(\.task)
                     if work.isEmpty {
                         if driver != nil { continue }
-                        guard continuous, visible, networkAvailable, !schedulingPaused, let context else { break }
+                        guard continuous, networkAvailable, !schedulingPaused, let context else { break }
                         let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow())
                         let pending = try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace)
+                        guard visible || !backgroundConnectionFailed && retry == nil else { break }
                         guard retry != nil || keepWaiting() && pending else { break }
                         if !active.isEmpty || driver != nil { continue }
                         scheduleDiscovery()

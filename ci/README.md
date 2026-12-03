@@ -84,7 +84,7 @@ there is no offline polling. Widgets do not contact the server.
 |---|---|---|
 | Upload/finalization retry wake | Per operation: 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event. At most two upload stages and one finalizer | Default 60 s |
 | Bulk result feed/snapshot | Healthy server: 1, 2, 4, 8, 15, then 30 seconds. After failures: 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
-| Continued processing | Shares the same retry/discovery owners; waits on changes, no separate one-second network/CPU poll | Same requests as above |
+| Continued processing | Shares the same retry/discovery owners; waits on changes, no separate one-second result/queue poll. An admitted background opportunity can discover healthy server results, but yields on a connection failure rather than retrying in the background | Same requests as above |
 | Outbox commands/delivery acknowledgements | Due after 30, 60, 120, 240, 480, 960, 1920, then 3600 s, drained by bulk discovery (never faster than due) | Default 60 s |
 | Server information | On foreground, availability event, Automatic Mode or explicit screen refresh; coalesced, no production timer. One immediate confirmation of a known-good result is allowed | 12 s each; capability negotiation uses default 60 s when due (10 min cache) |
 | Address relocation | On connection failure, coalesced and at most once per 60 s; only after setup has observed granted Local Network access | Bonjour browse up to 6 s; service resolution up to 8 s; at most 16 candidates, each up to two 4 s unauthenticated pinned health probes |
@@ -94,9 +94,10 @@ there is no offline polling. Widgets do not contact the server.
 | Connector sign-in / Mac approval (explicit setup only) | Sign-in polls every 3 s and stops on a transport error; approval polls every 1 s until its ticket expires | Default 60 s / 6 s |
 | StatusPublisher | Change-driven, 2 s debounce; widget reloads at most every 30 s; unchanged watch context may resend after 15 min when publishing | **No server requests** |
 
-Fallback retry/discovery timers run only while foregrounded and the destination's path is
-eligible. Background opportunities may perform their admitted work but do not poll a missing
-server. Request timeouts also apply to any required unauthenticated TLS pin-gate health probe.
+Fallback retry timers run only while foregrounded and the destination's path is eligible.
+Background opportunities may perform their admitted work and healthy result discovery, but
+do not poll a missing server. The continued task's one-second system-progress update is local,
+not a network poll. Request timeouts also apply to any required unauthenticated TLS pin-gate health probe.
 Debug's explicit `-probeServerStatus` diagnostic polls every five seconds after completion;
 it is never enabled in normal builds.
 Legacy identity relocation, when needed, considers at most eight Bonjour candidates using the
