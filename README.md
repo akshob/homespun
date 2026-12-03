@@ -544,6 +544,8 @@ Linux kills cancelled tool processes with SIGKILL (children inherit blocked SIGT
 The command-line server isolates native codec work (libvips, ImageIO/AVFoundation)
 in a child, with SIGKILL escalation after two seconds on macOS and immediate
 SIGKILL on Linux, so a stuck library call cannot keep a job or shutdown alive.
+Blocking media/file work and macOS kill escalation use independent threads, not Dispatch
+root queues that a waiting process or framework callback may already occupy.
 AVFoundation uses one reader per track;
 normal cancellation finishes and joins every input lane before cancelling readers
 and writers, never racing `cancelReading` with `copyNextSampleBuffer`.

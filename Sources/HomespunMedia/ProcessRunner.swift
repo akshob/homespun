@@ -50,11 +50,14 @@ public final class MediaProcessCancellation: @unchecked Sendable {
         #else
         if running.isRunning { running.terminate() }
         // Escalation is only for cancellation, not a time limit on a legitimate long encode.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [self] in
+        let escalation = Thread { [self] in
+            Thread.sleep(forTimeInterval: 2)
             lock.lock()
             defer { lock.unlock() }
             if process === running, running.isRunning { _ = kill(running.processIdentifier, SIGKILL) }
         }
+        escalation.qualityOfService = .utility
+        escalation.start()
         #endif
     }
 

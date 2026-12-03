@@ -3,15 +3,18 @@ import Foundation
 import HomespunCore
 import HomespunMedia
 
-/// Runs blocking file and encoder work off the cooperative thread pool.
+/// Blocking tools must not occupy the Dispatch root queues needed by Foundation's
+/// process lifecycle or cancellation callbacks.
 func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
     #if os(Linux) || os(macOS)
     let cancellation = MediaProcessCancellation()
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            let worker = Thread {
                 continuation.resume(with: Result { try cancellation.run(body) })
             }
+            worker.qualityOfService = .utility
+            worker.start()
         }
     } onCancel: {
         cancellation.cancel()

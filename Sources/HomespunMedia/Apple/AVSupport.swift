@@ -206,7 +206,7 @@ enum AVSupport {
             }
         }
 
-        /// Single-use. Ordinary video omits control and retains its existing transfer policy.
+        /// Single-use; each input's callbacks and finish fence stay on its lane queue.
         func start(control: Control? = nil, notifyQueue: DispatchQueue = .global(),
                    completion: @escaping @Sendable () -> Void) {
             for _ in lanes { group.enter() }
