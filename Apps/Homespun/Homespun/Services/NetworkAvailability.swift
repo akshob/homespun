@@ -102,9 +102,11 @@ protocol ServerPresenceSource: AnyObject {
 final class ServerPresence: ServerPresenceSource {
     static let shared = ServerPresence()
     private let discovery = ServerDiscovery(describeOptions: false)
+    private let allowed: @MainActor () -> Bool
     private var observers: [UUID: @MainActor (ServerDiscovery.Found) -> Void] = [:]
 
-    private init() {
+    init(allowed: @escaping @MainActor () -> Bool = { ServerDiscovery.hasLocalNetworkAccess }) {
+        self.allowed = allowed
         discovery.resolved = { [weak self] found in
             guard let self else { return }
             for observer in Array(observers.values) { observer(found) }
@@ -112,7 +114,7 @@ final class ServerPresence: ServerPresenceSource {
     }
 
     func observe(_ sighting: @escaping @MainActor (ServerDiscovery.Found) -> Void) -> UUID? {
-        guard ServerDiscovery.hasLocalNetworkAccess else { return nil }
+        guard allowed() else { return nil }
         let id = UUID()
         observers[id] = sighting
         discovery.start()

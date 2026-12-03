@@ -85,7 +85,10 @@ there is no offline polling. Widgets do not contact the server.
 | Outbox commands/delivery acknowledgements | Due after 30, 60, 120, 240, 480, 960, 1920, then 3600 s, drained by bulk discovery (never faster than due) | Default 60 s |
 | Server information | On foreground, availability event, Automatic Mode or explicit screen refresh; coalesced, no production timer. One immediate confirmation of a known-good result is allowed | 12 s each; capability negotiation uses default 60 s when due (10 min cache) |
 | Address relocation | On connection failure, coalesced and at most once per 60 s; only after setup has observed granted Local Network access | Bonjour browse up to 6 s; service resolution up to 8 s; at most 16 candidates, each up to two 4 s unauthenticated pinned health probes |
-| Identity recovery (legacy/rotating key only) | Existing 60, 120, 240, 480, then 900 s backoff; the network gate still rejects ineligible paths | 6 s verification requests |
+| Identity recovery (legacy/rotating key only) | Existing 60, 120, 240, 480, then 900 s backoff; the network gate still rejects ineligible paths | Default 60 s verification requests |
+| Paired Bonjour presence | OS-driven browse events while foregrounded on a LAN-capable path, only with setup permission evidence; no API polling | Resolution up to 8 s; no token or pairing-options request |
+| Originals Folder screen (only while open) | Every 30 s, or 2 s while following a server-side move | Default 60 s |
+| Connector sign-in / Mac approval (explicit setup only) | Sign-in polls every 3 s and stops on a transport error; approval polls every 1 s until its ticket expires | Default 60 s / 6 s |
 | StatusPublisher | Change-driven, 2 s debounce; widget reloads at most every 30 s; unchanged watch context may resend after 15 min when publishing | **No server requests** |
 
 Fallback retry/discovery timers run only while foregrounded and the destination's path is
@@ -93,6 +96,8 @@ eligible. Background opportunities may perform their admitted work but do not po
 server. Request timeouts also apply to any required unauthenticated TLS pin-gate health probe.
 Debug's explicit `-probeServerStatus` diagnostic polls every five seconds after completion;
 it is never enabled in normal builds.
+Legacy identity relocation, when needed, considers at most eight Bonjour candidates using the
+same identity-proof client (default 60 s per request); it is not another periodic poll.
 
 Background presence/relocation never initiates the Local Network permission prompt:
 it is enabled only after setup's explicit discovery has successfully resolved a service.

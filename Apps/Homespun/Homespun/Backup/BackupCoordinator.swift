@@ -196,6 +196,9 @@ final class BackupCoordinator {
             return
         }
         generation &+= 1
+        availabilityWork?.cancel()
+        let previousAvailability = availabilityWork
+        availabilityWork = nil
         retryWake?.task.cancel()
         let previousRetry = retryWake
         retryWake = nil
@@ -213,6 +216,7 @@ final class BackupCoordinator {
         await previousDriver?.value
         await previousDiscovery?.task.value
         await previousRetry?.task.value
+        await previousAvailability?.value
         let previous = active.values.map(\.task)
         for task in previous { await task.value }
         if let old { BackupExecutionSessions.release(old.session.id) }
@@ -483,7 +487,8 @@ final class BackupCoordinator {
         guard !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
               visible, let context else { return }
         let date = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow())
-        guard !retired, !suspended, generation == mine, self.context?.binding.id == context.binding.id else { return }
+        guard !retired, !suspended, !schedulingPaused, visible, networkAvailable,
+              generation == mine, self.context?.binding.id == context.binding.id else { return }
         guard let date else {
             retryWake?.task.cancel()
             retryWake = nil
@@ -742,6 +747,7 @@ final class BackupCoordinator {
     func pause(only ids: Set<String>? = nil) async throws {
         guard let context else { return }
         schedulingPaused = true
+        signalOpportunityChange()
         driver?.cancel()
         retryWake?.task.cancel()
         for (id, work) in active {

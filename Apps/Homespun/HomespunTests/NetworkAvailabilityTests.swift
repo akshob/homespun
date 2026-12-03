@@ -4,6 +4,11 @@ import Testing
 @testable import Homespun
 
 struct NetworkAvailabilityTests {
+    @MainActor @Test func backupPresenceDoesNotBrowseWithoutSetupPermission() {
+        let presence = ServerPresence(allowed: { false })
+        #expect(presence.observe { _ in Issue.record("Backup must not start discovery without prior permission") } == nil)
+    }
+
     @Test(arguments: [
         Set<NetworkPath.Interface>([.cellular]), [.cellular, .other], [.cellular, .wifi],
         [.wifi], [.wired], [.other], []

@@ -71,6 +71,12 @@ struct BackupStatusTests {
         #expect(before.nextDeadline == start.addingTimeInterval(5))
         let waiting = BackupStatusFacts.derive(facts, previous: before.status, now: start.addingTimeInterval(5)).status
         #expect(waiting.wait == .connection && waiting.problem == nil && waiting.isActive)
+        #expect(BackupStatusWords.title(waiting, server: "polonium") == "Waiting for polonium")
+        #expect(BackupStatusWords.destination(wait: waiting.wait, server: "polonium") == "Waiting for polonium")
+        var snapshot = StatusSnapshot.sample(now: start)
+        snapshot.backupProgress = .init(phase: waiting.phase.rawValue, safe: 0, total: 1, copiesSaved: 0,
+            title: BackupStatusWords.title(waiting, server: "polonium"))
+        #expect(StatusWords.headline(snapshot, now: start, watch: false) == "Waiting for polonium")
     }
 
     @MainActor @Test func workingSpaceEscalatesOnlyWhenNothingCanFreeIt() {

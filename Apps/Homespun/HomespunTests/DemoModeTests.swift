@@ -121,6 +121,12 @@ import UIKit
             return true
         }
 
+        func advanceAll() {
+            let continuations = Array(pending.values)
+            pending = [:]
+            for continuation in continuations { continuation.resume() }
+        }
+
         private func cancel(_ id: UUID) { pending.removeValue(forKey: id)?.resume(throwing: CancellationError()) }
     }
 
@@ -912,8 +918,10 @@ import UIKit
                 try await eventually { await statusClock.waiting > 0 }
                 #expect(job.states[photo.id]?.phase == .working && job.backupWait == nil)
                 time.advance(2)
-                #expect(await statusClock.advance())
-                try await eventually { job.backupWait == wait && job.states[photo.id]?.phase == .waiting }
+                try await eventually {
+                    await statusClock.advanceAll()
+                    return job.backupWait == wait && job.states[photo.id]?.phase == .waiting
+                }
                 #expect(LibraryState.badge(job: job.states[photo.id], backedUp: false) == .waiting)
                 #expect(BackupStatusWords.destination(wait: job.backupWait, server: "polonium")
                     == BackupStatusWords.title(job.status, server: "polonium"))
@@ -928,7 +936,7 @@ import UIKit
                 await barrier.release()
                 try await eventually { job.states[photo.id]?.phase == .saved }
                 time.advance(2)
-                if await statusClock.waiting > 0 { _ = await statusClock.advance() }
+                await statusClock.advanceAll()
                 try await eventually { job.backupWait == nil }
                 #expect(Set(await controlled?.admittedUploadIDs ?? []).count == 1)
             } catch {
@@ -1026,15 +1034,17 @@ import UIKit
         }
     }
 
-    @Test func onlyThePairedPinnedBonjourServiceWakesADeferredUpload() async throws {
-        let network = TestNetwork(), presence = TestPresence(), clock = DiscoveryClock()
+    @Test(arguments: [false, true])
+    func pairedBonjourOrForegroundWakesADeferredUploadButUnknownServicesDoNot(foreground: Bool) async throws {
+        let network = TestNetwork(), presence = TestPresence(), clock = DiscoveryClock(), discoveryClock = DiscoveryClock()
         var controlled: ControlledRemote?
         try await withAdmissionJob(remote: {
             let remote = ControlledRemote($0, appendFailure: .cannotConnectToHost)
             controlled = remote
             return remote
         }, job: {
-            CompactJob(settings: $0, ledger: $1, retrySleep: { try await clock.sleep($0) }, network: network, presence: presence)
+            CompactJob(settings: $0, ledger: $1, discoverySleep: { try await discoveryClock.sleep($0) },
+                retrySleep: { try await clock.sleep($0) }, network: network, presence: presence)
         }) { fixture, job, _ in
             job.setVisible(true)
             let photo = try sample(fixture.session.library, "photo"), remote = try #require(controlled)
@@ -1049,7 +1059,13 @@ import UIKit
             #expect(await remote.requestAttempts == attempts)
             #expect(await clock.waiting == 1)
             #expect(job.settings.serverURL == DemoServer.baseURL)
-            presence.send(.init(name: name, url: URL(string: "https://new-address.local:8890"), fingerprintHint: DemoServer.fingerprint))
+            if foreground {
+                job.setVisible(false)
+                try await eventually { await clock.waiting == 0 }
+                job.setVisible(true)
+            } else {
+                presence.send(.init(name: name, url: URL(string: "https://new-address.local:8890"), fingerprintHint: DemoServer.fingerprint))
+            }
             try await eventually { job.states[photo.id]?.phase == .saved }
             #expect(await clock.waiting == 0)
             #expect(Set(await remote.admittedUploadIDs).count == 1)

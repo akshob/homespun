@@ -280,7 +280,10 @@ final class CompactJob {
             waitingSeconds: spaceStalledSince.map { now.timeIntervalSince($0) } ?? 0) {
         case .ignore, .item: break
         case .wait(let wait):
-            if transient?.wait != wait { transient = .init(wait: wait, since: now) }
+            if transient?.wait != wait {
+                let since = Self.isServerWait(transient?.wait) && Self.isServerWait(wait) ? transient?.since ?? now : now
+                transient = .init(wait: wait, since: since)
+            }
             if wait == .workingSpace, spaceStalledSince == nil { spaceStalledSince = now }
             waitingForServer = wait == .connection || wait == .serverBusy
         case .needsPerson(let problem):

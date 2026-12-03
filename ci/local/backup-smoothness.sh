@@ -211,9 +211,10 @@ if (( OUTAGE_SECONDS > 0 )); then
     done
     (( started )) || { print -u2 "Backup did not start before the outage deadline."; exit 2; }
     children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
+    oldServer=$SERVER
     stop_test_server "$SERVER"; SERVER=""
-    for pid in "${children[@]}"; do [[ -n $pid ]] && stop_test_server "$pid"; done
-    print -r -- "stopped $(date -u +%s)" >> "$RESULT/outage.txt"
+    for pid in "${children[@]}"; do if [[ -n $pid ]]; then stop_test_server "$pid"; fi; done
+    print -r -- "stopped $(date -u +%s) pid=$oldServer" >> "$RESULT/outage.txt"
     sleep "$OUTAGE_SECONDS"
     "$SERVER_BIN" serve >> "$RESULT/server.log" 2>&1 & SERVER=$!
     print -r -- "$SERVER" > "$RESULT/server-pid.txt"
