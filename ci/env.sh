@@ -25,6 +25,7 @@ export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$CI_STATE/duo-cache}
 APP=$ROOT/Apps/Homespun
 mkdir -p $CI_STATE $RESULTS
 zmodload zsh/datetime
+source $ROOT/ci/server-process.sh
 
 # Stamps go to stderr: command substitutions (notably the simulator UDID) stay unchanged.
 stamp() {

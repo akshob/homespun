@@ -37,7 +37,7 @@ struct ResourceRecord: Equatable, Sendable {
     var generation = 0
 }
 
-struct CompactRecord: Equatable, Sendable {
+struct CompactRecord: Codable, Equatable, Sendable {
     var role: Role
     var filename: String
     var size: Int

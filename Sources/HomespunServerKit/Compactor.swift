@@ -3,15 +3,18 @@ import Foundation
 import HomespunCore
 import HomespunMedia
 
-/// Runs blocking file and encoder work off the cooperative thread pool.
+/// Blocking tools must not occupy the Dispatch root queues needed by Foundation's
+/// process lifecycle or cancellation callbacks.
 func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
     #if os(Linux) || os(macOS)
     let cancellation = MediaProcessCancellation()
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            let worker = Thread {
                 continuation.resume(with: Result { try cancellation.run(body) })
             }
+            worker.qualityOfService = .utility
+            worker.start()
         }
     } onCancel: {
         cancellation.cancel()
@@ -27,7 +30,7 @@ func detached<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async thr
 /// ImageIO) and videos x265; Live Photo motion is left for the phone (AVFoundation keeps
 /// the still/motion pairing, FFmpeg does not).
 struct Compactor: Sendable {
-    struct Outcome: Sendable {
+    struct Outcome: Codable, Sendable {
         var files: [CompactRecord]
         var deviceCompresses: [Role]
         var state: ServerAPI.AssetState
@@ -38,6 +41,13 @@ struct Compactor: Sendable {
     struct Unprocessable: Error, CustomStringConvertible { var description: String }
 
     let profile: CompressionProfile
+    typealias Encoder = @Sendable (ServerAPI.AssetKind, [Role: URL], String, URL) async throws -> Outcome
+    var encoder: Encoder? = nil
+    var deadline: Duration? = nil
+    var executable: URL? = nil
+    #if os(Linux) || os(macOS)
+    var processCancellation: MediaProcessCancellation? = nil
+    #endif
 
     /// The resource to compress: the current version (an edit's full-size render) when there is one.
     static func source(for kind: ServerAPI.AssetKind, in roles: Set<Role>) -> Role? {
@@ -46,6 +56,26 @@ struct Compactor: Sendable {
     }
 
     func compact(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
+        -> Outcome {
+        let timeout: Duration
+        if let deadline { timeout = deadline }
+        else { timeout = try await CompactionDeadline.allowance(kind: kind, sources: sources) }
+        return try await CompactionDeadline.run(for: timeout) {
+            if let encoder { return try await encoder(kind, sources, baseName, directory) }
+            #if os(Linux) || os(macOS)
+            // Native codecs can block inside library calls. Kill the isolated encoder without
+            // racing an AVFoundation reader's cancelReading against a sample read.
+            if let executable, kind != .video || Tools.path("ffmpeg") == nil {
+                return try await CompactionProcess.compact(executable: executable, profile: profile, kind: kind,
+                    sources: sources, baseName: baseName, directory: directory,
+                    cancellation: processCancellation ?? MediaProcessCancellation())
+            }
+            #endif
+            return try await encodeIsolated(kind: kind, sources: sources, baseName: baseName, into: directory)
+        }
+    }
+
+    func encodeIsolated(kind: ServerAPI.AssetKind, sources: [Role: URL], baseName: String, into directory: URL) async throws
         -> Outcome {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let role = Self.source(for: kind, in: Set(sources.keys)), let source = sources[role] else {
@@ -75,7 +105,8 @@ struct Compactor: Sendable {
                 do { motion = try await LivePhotoMotionCompressor(profile: profile).compress(input: motionSource, output: motionOutput) }
                 catch let error as VideoCompressionError { throw Unprocessable(description: "motion: \(error)") }
                 guard result.mode == .compressed || motion.mode == .transcoded else {
-                    try? FileManager.default.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: result.url)
+                    try? FileManager.default.removeItem(at: motionOutput)
                     return Outcome(files: [], deviceCompresses: [], state: .held, message: "Already compact")
                 }
                 if case .invalid(let reason) = await LivePhotoValidator.validate(photo: result.url, video: motionOutput) {

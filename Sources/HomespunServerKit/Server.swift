@@ -36,7 +36,8 @@ public struct HomespunServer: Sendable {
 
     init(configuration: ServerConfiguration, connectors: [any Connector] = [], logger: Logger = Logger(label: "homespun"),
          approver: (any PairingApprover)?, approvalPause: TimeInterval = 5, builtIn: [any Connector]? = nil,
-         codeRounds: Int = PairingCrypto.codeRounds, challengeInterval: TimeInterval = 1) async throws {
+         codeRounds: Int = PairingCrypto.codeRounds, challengeInterval: TimeInterval = 1,
+         compactionExecutable: URL? = nil) async throws {
         guard (1...2).contains(configuration.photoWorkers), (1...2).contains(configuration.videoWorkers),
               configuration.maximumChunkBytes > 0, configuration.maximumStagingBytes > 0,
               configuration.minimumFreeBytes >= (256 << 20) else {
@@ -84,7 +85,7 @@ public struct HomespunServer: Sendable {
         immichState = try await ImmichState(catalog: catalog, fallback: configuration.immich)
         hub = ConnectorHub(connectors: (builtIn ?? Self.builtInConnectors(configuration)) + connectors,
                            catalog: catalog, storage: storage)
-        let compactor = Compactor(profile: configuration.profile)
+        let compactor = Compactor(profile: configuration.profile, executable: compactionExecutable)
         budget = ServerWorkBudget(photos: configuration.photoWorkers, videos: configuration.videoWorkers)
         runner = JobRunner(catalog: catalog, storage: storage, originals: originals, compactor: compactor,
                            immichState: immichState, hub: hub, logger: logger, budget: budget, legacyLane: "photo")
@@ -93,9 +94,9 @@ public struct HomespunServer: Sendable {
         copier = JobRunner(catalog: catalog, storage: storage, originals: originals, compactor: compactor,
                            immichState: immichState, hub: hub, logger: logger, pollInterval: .seconds(2), connectors: true, budget: budget)
         backupPhoto = BackupWorker(lane: "photo", catalog: catalog, storage: storage, originals: originals, budget: budget,
-                                   logger: logger, minimumFreeBytes: configuration.minimumFreeBytes)
+                                   logger: logger, minimumFreeBytes: configuration.minimumFreeBytes, executable: compactionExecutable)
         backupVideo = BackupWorker(lane: "video", catalog: catalog, storage: storage, originals: originals, budget: budget,
-                                   logger: logger, minimumFreeBytes: configuration.minimumFreeBytes)
+                                   logger: logger, minimumFreeBytes: configuration.minimumFreeBytes, executable: compactionExecutable)
         routes = Routes(configuration: configuration, catalog: catalog, storage: storage, originals: originals, mover: mover,
                         immichState: immichState,
                         approvals: PairingApprovals(approver: approver, serverName: configuration.name, pause: approvalPause),

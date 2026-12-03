@@ -199,6 +199,8 @@ struct BackupWorker: Service {
     let logger: Logger
     let minimumFreeBytes: Int64
     let owner = UUID().uuidString.lowercased()
+    var compactor: Compactor? = nil
+    var executable: URL? = nil
     struct Backpressure: Error {}
 
     func run() async throws {
@@ -221,6 +223,11 @@ struct BackupWorker: Service {
         // Acquire capacity before claiming a lease, not while waiting behind a long legacy job.
         try await budget.run(lane == "photo" ? .photo : .video) {
             guard let job = try await catalog.claimBackupJob(lane: lane, owner: owner) else { return false }
+            let started = ContinuousClock.now
+            logger.info("versioned job started", metadata: ["job": "\(job.id)", "manifest": "\(job.manifest)", "lane": "\(lane)"])
+            defer { logger.info("versioned job finished", metadata: [
+                "job": "\(job.id)", "manifest": "\(job.manifest)", "lane": "\(lane)", "duration": "\(ContinuousClock.now - started)"
+            ]) }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     group.addTask { try await process(job) }
@@ -236,6 +243,10 @@ struct BackupWorker: Service {
             } catch is CancellationError { throw CancellationError() }
             catch is Backpressure {
                 try await catalog.postponeBackupJob(job)
+            }
+            catch is CompactionDeadline.Exceeded {
+                try await catalog.failBackupJob(job,
+                    message: "Compaction exceeded its deadline; waiting to retry. Originals remain retained.", permanent: false)
             }
             catch let failure as Compactor.Unprocessable {
                 try await catalog.failBackupJob(job, message: failure.description, permanent: true)
@@ -292,7 +303,9 @@ struct BackupWorker: Service {
         }
         let directory = storage.compact("v2-" + job.output.uuidString.lowercased())
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        var outcome = try await Compactor(profile: job.recipe.profile).compact(kind: manifest.kind, sources: sources,
+        var published = false
+        defer { if !published { try? FileManager.default.removeItem(at: directory) } }
+        var outcome = try await (compactor ?? Compactor(profile: job.recipe.profile, executable: executable)).compact(kind: manifest.kind, sources: sources,
             baseName: manifest.resources.first(where: { $0.role == (manifest.kind == .video ? .video : .photo) })!.filename,
             into: directory)
         for index in outcome.files.indices {
@@ -307,6 +320,7 @@ struct BackupWorker: Service {
             try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: url.path)
         }
         try await catalog.publishBackupJob(job, outcome: outcome, storage: storage)
+        published = true
     }
 }
 

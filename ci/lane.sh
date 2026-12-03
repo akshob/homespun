@@ -82,7 +82,7 @@ for one in $runs; do
       spec=$(old_app_xctestrun) || { failed+=$one; continue; }
       case $one in
         oldapp)
-          run oldapp env XCTESTRUN=$spec STRICT_SELECTION=1 QUARANTINE=$D/quarantine-oldapp.txt \
+          run oldapp env XCTESTRUN=$spec STRICT_SELECTION=1 ISOLATE_TEST8=1 QUARANTINE=$D/quarantine-oldapp.txt \
             zsh $D/ui.sh oldapp iPhone-18-Pro \
             HomespunUITests/ItemViewerUITests/test1ViewerDetailsAndCompare,HomespunUITests/ItemViewerUITests/test2CompareDownloadsAFreedOriginal,HomespunUITests/ItemViewerUITests/test3ScreensForReview,HomespunUITests/ServerModeUITests/test1CompactThroughServerAndRemoveOriginals,HomespunUITests/ServerModeUITests/test2AutomaticModeBacksUpTheRest,HomespunUITests/ServerModeUITests/test3RestoreOriginals,HomespunUITests/ServerTabUITests/test7RePairKeepsTheConfirmedNameAndOneActiveDevice,HomespunUITests/ServerTabUITests/test8ServerFollowsItsPinnedKeyToANewAddress,HomespunUITests/ServerTabUITests/test9ServerKeyChangeIsConfirmed,HomespunUITests/ServerTabUITests/testRenameThisIPhone,HomespunUITests/ServerTabUITests/testServerTabAndActivityHistory 8805 ;;
         oldapp-copies)

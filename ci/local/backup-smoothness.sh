@@ -3,6 +3,7 @@
 # Opt-in regression harness, not a CI lane. Usage: backup-smoothness.sh <synthetic JPG folder> [8890..8899]
 set -eu
 set -o pipefail
+source ${0:A:h:h}/server-process.sh
 export PATH=/opt/homebrew/bin:$PATH
 BASE=${HOMESPUN_AGENT_BASE:-$HOME/homespun-agent-run}
 cd "$BASE"
@@ -39,8 +40,12 @@ cleanup() {
     fi
     local tracePID=""
     [[ -f $RESULT/trace-pid.txt ]] && tracePID=$(cat "$RESULT/trace-pid.txt")
-    for pid in "$TRACEWATCH" "$tracePID" "$TESTPID" "$LOGPID" "$GENERATOR" "$SERVER" "${children[@]}"; do
+    for pid in "$TRACEWATCH" "$tracePID" "$TESTPID" "$LOGPID" "$GENERATOR"; do
         if [[ -n $pid ]]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+    done
+    [[ -n $SERVER ]] && stop_test_server "$SERVER"
+    for pid in "${children[@]}"; do
+        [[ -n $pid ]] && stop_test_server "$pid"
     done
     if [[ -n $SIM ]]; then
         xcrun simctl shutdown "$SIM" >> "$RESULT/cleanup.log" 2>&1

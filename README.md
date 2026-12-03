@@ -532,6 +532,23 @@ verified upgrades and replacement keys without rotating an existing pairing toke
 re-pairing adds the catalog migration described below.
 If processing fails in files mode, "Try Again" re-registers the item and retries processing
 using originals the server already holds and has verified; they don't need to be uploaded again.
+Compaction works on a verified local snapshot without holding the asset's mutation claim.
+Requests can still report processing, verify or download the original while encoding runs.
+Only complete derivatives from the current asset generation and worker lease are published,
+with an atomic catalog update; obsolete or failed outputs are discarded.
+Each v1/v2 compaction has a deadline of **max(120 seconds, 20 × media duration in
+seconds + original bytes / 1 MiB)**, covering encoding and validation; probing has
+its own 30-second limit. A deadline cancels the encoder and schedules the existing
+bounded retries, without publishing any output or changing original retention.
+Linux kills cancelled tool processes with SIGKILL (children inherit blocked SIGTERM).
+The command-line server isolates native codec work (libvips, ImageIO/AVFoundation)
+in a child, with SIGKILL escalation after two seconds on macOS and immediate
+SIGKILL on Linux, so a stuck library call cannot keep a job or shutdown alive.
+Blocking media/file work and macOS kill escalation use independent threads, not Dispatch
+root queues that a waiting process or framework callback may already occupy.
+AVFoundation uses one reader per track;
+normal cancellation finishes and joins every input lane before cancelling readers
+and writers, never racing `cancelReading` with `copyNextSampleBuffer`.
 
 Originals go in a folder per phone, by capture month: `<originals>/<phone name>/YYYY/MM/`
 (the phone's chosen name; renaming it from the app moves its folder). The originals
@@ -660,8 +677,9 @@ and a 1 GiB free-space floor.
 FFmpeg/x265 and libvips thread use is bounded; FFmpeg limits individual allocations, not total
 process RSS. FFmpeg output is bounded to twice its source while deciding whether to keep the
 original, and processing reserves space for the input snapshot plus working output. An encoder
-may run for hours while its frame/media-time counter advances; only
-30 minutes without progress triggers the stalled-work watchdog. No energy improvement is claimed.
+may run for hours within the duration/size deadline above while its frame/media-time counter
+advances; a separate 30-minute no-progress watchdog also stops stalled tools.
+No energy improvement is claimed.
 
 ### Run on a NAS with Docker
 

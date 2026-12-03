@@ -206,7 +206,7 @@ enum AVSupport {
             }
         }
 
-        /// Single-use. Ordinary video omits control and retains its existing transfer policy.
+        /// Single-use; each input's callbacks and finish fence stay on its lane queue.
         func start(control: Control? = nil, notifyQueue: DispatchQueue = .global(),
                    completion: @escaping @Sendable () -> Void) {
             for _ in lanes { group.enter() }
@@ -268,27 +268,6 @@ enum AVSupport {
             lane.input.markAsFinished()
             // Do not signal completion from inside a still-running media callback.
             lane.queue.async { self.group.leave() }
-        }
-    }
-
-    /// Runs a configured reader/writer pair to completion.
-    static func transfer(reader: AVAssetReader, writer: AVAssetWriter,
-                         pairs: [(AVAssetReaderOutput, AVAssetWriterInput)]) async throws {
-        guard reader.startReading() else {
-            throw VideoCompressionError.encodingFailed("reader: \(String(describing: reader.error))")
-        }
-        guard writer.startWriting() else {
-            throw VideoCompressionError.encodingFailed("writer: \(String(describing: writer.error))")
-        }
-        writer.startSession(atSourceTime: .zero)
-        await SamplePump(pairs).run()
-        if reader.status == .failed {
-            writer.cancelWriting()
-            throw VideoCompressionError.encodingFailed("reader: \(String(describing: reader.error))")
-        }
-        await writer.finishWriting()
-        guard writer.status == .completed else {
-            throw VideoCompressionError.encodingFailed("writer: \(String(describing: writer.error))")
         }
     }
 

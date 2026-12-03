@@ -13,8 +13,9 @@ timed simulator.slot take_sim_slot
 SIM=$(new_simulator iPhone-18-Pro "HS CI $NAME $PORT") || exit 1
 DATA=$CI_STATE/servers/$NAME-$PORT ORIG=$CI_STATE/servers/$NAME-$PORT-originals
 rm -rf $DATA $ORIG; mkdir -p $DATA/originals $ORIG
+prepare_test_server_log $DATA.log
 SERVER=""
-trap 'stamp cleanup.start; [[ -n $SERVER ]] && { kill $SERVER; wait $SERVER; }; cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null; remove_simulator $SIM; rm -rf $DATA $ORIG; stamp cleanup.end; stamp segment.end' EXIT
+trap 'stamp cleanup.start; [[ -n $SERVER ]] && stop_test_server $SERVER; remove_simulator $SIM; rm -rf $DATA $ORIG; stamp cleanup.end; stamp segment.end' EXIT
 timed simulator.privacy xcrun simctl privacy $SIM grant photos photos.homespun.app.dev
 timed media.seed.add xcrun simctl addmedia $SIM $SEED/IMG_2001.HEIC $SEED/IMG_2001.MOV $SEED/IMG_2002.JPG $SEED/IMG_2003.MOV
 stamp media.copies.generate.start

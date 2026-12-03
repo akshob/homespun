@@ -102,11 +102,26 @@ def timing_summary(results):
     return lines
 
 
+def oldapp_retry_summary(results):
+    rows = []
+    for path in sorted(Path(results).glob("*-test8-attempts.tsv")):
+        for line in path.read_text().splitlines()[1:]:
+            attempt, code = line.split("\t")
+            rows.append(f"| {path.name.removesuffix('-test8-attempts.tsv')} | {attempt} | "
+                        f"{'passed' if code == '0' else 'failed'} |")
+    if not rows:
+        return []
+    return ["", "#### Old-app address-recovery attempts", "",
+            "Test8 runs without Xcode retry. Before attempt 2, the host restores the real server's "
+            "original data, TLS key and home port. Both result bundles count above.",
+            "", "| Segment | Attempt | Result |", "|---|---:|---|", *rows]
+
+
 def collect(results, destination):
     """Keep logs and SQLite metadata, never xcresult's large image/video Data directory."""
     results, destination = Path(results), Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    for pattern in ("*-timing.tsv", "*.log", "*-duo-recovery.json"):
+    for pattern in ("*-timing.tsv", "*.log", "*-duo-recovery.json", "*-server-sample-*.txt", "*-test8-attempts.tsv"):
         for source in results.glob(pattern):
             if source.is_file():
                 shutil.copy2(source, destination / source.name)

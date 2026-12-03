@@ -91,7 +91,6 @@ public struct LivePhotoMotionCompressor: Sendable {
         let partial = Self.encodingPartialURL(for: output)
         try? FileManager.default.removeItem(at: partial)
         defer { try? FileManager.default.removeItem(at: partial) }
-        let reader = try AVAssetReader(asset: asset)
         let writer = try AVAssetWriter(outputURL: partial, fileType: AVSupport.fileType(for: output))
         writer.metadata = try await asset.load(.metadata)
         writer.shouldOptimizeForNetworkUse = true
@@ -147,11 +146,15 @@ public struct LivePhotoMotionCompressor: Sendable {
             inputsByTrack[track.trackID] = input
         }
 
+        var readers: [AVAssetReader] = []
         for (output, input) in pairs {
+            // A shared reader can block one track behind another track's writer backpressure.
+            let reader = try AVAssetReader(asset: asset)
             guard reader.canAdd(output), writer.canAdd(input) else {
                 throw VideoCompressionError.encodingFailed("cannot add \(input.mediaType.rawValue) track")
             }
             reader.add(output)
+            readers.append(reader)
             writer.add(input)
         }
         // Re-create every source track association, including the metadata "content
@@ -172,7 +175,7 @@ public struct LivePhotoMotionCompressor: Sendable {
         }
 
         try Task.checkCancellation()
-        try await AVSupport.transferMotion(reader: reader, writer: writer, pairs: pairs, observer: observer)
+        try await AVSupport.transferMotion(readers: readers, writer: writer, pairs: pairs, observer: observer)
         try Task.checkCancellation()
 
         let result = AVURLAsset(url: partial)

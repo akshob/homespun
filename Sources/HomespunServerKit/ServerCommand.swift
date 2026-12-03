@@ -71,6 +71,21 @@ public enum ServerCommand {
             }
         }
 
+        #if os(Linux) || os(macOS)
+        if arguments.first == "_compact" {
+            do {
+                guard arguments.count == 2, let data = environment["HOMESPUN_DATA"] else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+                try await CompactionProcess.run(request: URL(fileURLWithPath: arguments[1]), data: URL(fileURLWithPath: data))
+                return 0
+            } catch {
+                FileHandle.standardError.write(Data("isolated compaction failed\n".utf8))
+                return 1
+            }
+        }
+        #endif
+
         // Settings saved by install-service, so `pair` and `devices` find the running server's data.
         let settingsFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/homespun/server.env")
         if let saved = try? String(contentsOf: settingsFile, encoding: .utf8) {
@@ -81,7 +96,10 @@ public enum ServerCommand {
             var configuration = try ServerConfiguration.fromEnvironment(environment)
             let command = arguments.first ?? "serve"
             if command == "install-service", environment["HOMESPUN_HOST"] == nil { configuration.host = "0.0.0.0" }
-            let server = try await HomespunServer(configuration: configuration, connectors: connectors)
+            let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? commandLine[0]).resolvingSymlinksInPath()
+            let server = try await HomespunServer(configuration: configuration, connectors: connectors,
+                                                 approver: DialogApprover.detect(),
+                                                 compactionExecutable: command == "serve" ? executable : nil)
             switch command {
             case "serve":
                 print("Homespun Server \(ServerConfiguration.version) on https://\(configuration.host):\(configuration.port) "

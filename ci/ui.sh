@@ -19,6 +19,7 @@ stamp segment.start
 timed simulator.slot take_sim_slot
 SIM=$(new_simulator $TYPE "HS CI $NAME $PORT") || exit 1
 DATA=$CI_STATE/servers/$NAME-$PORT; rm -rf $DATA; mkdir -p $DATA/originals
+prepare_test_server_log $DATA.log
 PIDFILE=$DATA/server.pid
 MOVEPORT=$(( PORT + 1000 ))
 SERVER="" STUB="" WATCH=""
@@ -27,16 +28,20 @@ cleanup() {
     [[ -n $WATCH ]] && kill $WATCH 2>/dev/null
     [[ -n $SERVER ]] && kill $SERVER 2>/dev/null
     [[ -n $STUB ]] && kill $STUB 2>/dev/null
+    # Give the supervisor time to stop/sample its child before the fallback takes ownership.
+    if [[ -n $SERVER ]]; then
+        for attempt in {1..200}; do kill -0 $SERVER 2>/dev/null || break; sleep 0.1; done
+    fi
     if [[ -f $PIDFILE ]]; then
         current=$(cat $PIDFILE 2>/dev/null)
         if [[ -n $current ]]; then
-            kill $current 2>/dev/null
-            for attempt in {1..100}; do kill -0 $current 2>/dev/null || break; sleep 0.1; done
-            kill -0 $current 2>/dev/null && kill -KILL $current 2>/dev/null
+            stop_test_server $current
         fi
     fi
-    [[ -n $SERVER ]] && wait $SERVER 2>/dev/null
-    cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null
+    if [[ -n $SERVER ]]; then
+        kill -0 $SERVER 2>/dev/null && kill -KILL $SERVER 2>/dev/null
+        wait $SERVER 2>/dev/null
+    fi
     remove_simulator $SIM
     rm -rf $DATA
     stamp cleanup.end
@@ -83,12 +88,10 @@ if [[ -z ${SERVERLESS:-} ]]; then
     print online > $CONTROL
     (
         child="" currentData=$DATA currentPort=$PORT currentLog=$DATA.log activeBinary=$SERVER_BIN
+        lastJobCheck=0
         stop_server() {
             [[ -z $child ]] && return
-            kill $child 2>/dev/null
-            for attempt in {1..100}; do kill -0 $child 2>/dev/null || break; sleep 0.1; done
-            kill -0 $child 2>/dev/null && kill -KILL $child 2>/dev/null
-            wait $child 2>/dev/null
+            stop_test_server $child
             child=""
             rm -f $PIDFILE
         }
@@ -149,9 +152,19 @@ if [[ -z ${SERVERLESS:-} ]]; then
                             wait_port_free $MOVEPORT || exit 1
                             currentData=$DATA currentPort=$MOVEPORT currentLog=$DATA.log
                             start_server || exit 1;;
+                        reset-home)
+                            stop_server
+                            wait_port_free $PORT || exit 1
+                            currentData=$DATA currentPort=$PORT currentLog=$DATA.log
+                            start_server || exit 1
+                            print home > $DATA/server-home;;
                     esac
                     rm -f $ACTIONFILE
                 fi
+            fi
+            if [[ -n $child ]] && (( EPOCHSECONDS - lastJobCheck >= 5 )); then
+                lastJobCheck=$EPOCHSECONDS
+                sample_long_running_jobs $currentData $child
             fi
             sleep 0.2
         done
@@ -207,16 +220,38 @@ run_tests() {
     stamp xcodebuild.end
     return $code
 }
-run_tests; STATUS=$?
-# Now and then the simulator can't start or reach the test runner, and no test runs: once more, rebooted.
-if (( STATUS != 0 )) && ! grep -q "^Test Case" $LOG \
-    && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
-    echo "the test runner didn't start; rebooting the simulator and trying once more"
-    [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
-    stamp simulator.reboot.start
-    xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
-    stamp simulator.reboot.end
-    run_tests; STATUS=$?
+run_with_runner_recovery() {
+    run_tests; local code=$?
+    # A runner that never started gets one reboot retry; it has changed no app/server state.
+    if (( code != 0 )) && ! grep -q "^Test Case" $LOG \
+        && grep -qE "failed to launch|Failed to establish communication|Channel disconnected|crashed while preparing" $LOG; then
+        echo "the test runner didn't start; rebooting the simulator and trying once more"
+        [[ $TYPE == iPhone-Duo ]] && stamp duo.reboot
+        stamp simulator.reboot.start
+        xcrun simctl shutdown $SIM; xcrun simctl boot $SIM && xcrun simctl bootstatus $SIM -b >/dev/null
+        stamp simulator.reboot.end
+        run_tests; code=$?
+    fi
+    return $code
+}
+reset_test_server_home() {
+    stamp server.reset-home.start
+    rm -f $DATA/server-home
+    print reset-home > $ACTIONFILE
+    local restored=""
+    for attempt in {1..120}; do
+        if [[ -f $DATA/server-home ]]; then restored=1; break; fi
+        kill -0 $SERVER 2>/dev/null || break
+        sleep 1
+    done
+    stamp server.reset-home.end
+    [[ -n $restored ]] || { echo "error: test server did not restore its original data/key/port"; return 1; }
+}
+if [[ -n ${ISOLATE_TEST8:-} ]]; then
+    source ${0:A:h}/oldapp-retry.sh
+    run_oldapp_sections; STATUS=$?
+else
+    run_with_runner_recovery; STATUS=$?
 fi
 if [[ -n ${DUO_POSES:-} && -f "$POSEFILE.stuck" ]]; then
     stamp duo.boundary-retry.start

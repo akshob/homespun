@@ -3,6 +3,7 @@
 # Owner-authorised, isolated 35k-library validation; never uses or erases an existing simulator.
 set -eu
 set -o pipefail
+source ${0:A:h:h}/server-process.sh
 export PATH=/opt/homebrew/bin:$PATH
 BASE=${HOMESPUN_AGENT_BASE:-$HOME/homespun-agent-run}
 ROOT=${HOMESPUN_AGENT_SOURCE:-$BASE/fix-src}
@@ -69,10 +70,10 @@ cleanup() {
         local -a children
         children=("${(@f)$(ps -ax -o pid= -o ppid= | awk -v parent="$SERVER" '$2 == parent {print $1}')}")
         printf '%s\n' "${children[@]}" > "$RESULT/server-child-pids.txt"
-        for pid in "$SERVER" "${children[@]}"; do
-            [[ -n $pid ]] && kill "$pid" 2>/dev/null
+        stop_test_server "$SERVER"
+        for pid in "${children[@]}"; do
+            [[ -n $pid ]] && stop_test_server "$pid"
         done
-        wait "$SERVER" 2>/dev/null
     fi
     if [[ -n $SIM ]]; then
         xcrun simctl shutdown "$SIM" >> "$RESULT/cleanup.log" 2>&1

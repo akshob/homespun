@@ -39,10 +39,10 @@ extension LivePhotoMotionCompressor {
 extension AVSupport {
     typealias MotionObserver = LivePhotoMotionCompressor.MotionObserver
 
-    static func transferMotion(reader: AVAssetReader, writer: AVAssetWriter,
+    static func transferMotion(readers: [AVAssetReader], writer: AVAssetWriter,
                                pairs: [(AVAssetReaderOutput, AVAssetWriterInput)],
                                observer: MotionObserver) async throws {
-        let transfer = MotionTransfer(reader: reader, writer: writer, pairs: pairs, observer: observer)
+        let transfer = MotionTransfer(readers: readers, writer: writer, pairs: pairs, observer: observer)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { transfer.start($0) }
             try Task.checkCancellation()
@@ -54,7 +54,7 @@ extension AVSupport {
     /// The lifecycle queue owns start/finish/stop and the continuation. Only the stop reason
     /// crosses queues, under its lock. Each SamplePump lane owns its own finished fence.
     private final class MotionTransfer: @unchecked Sendable {
-        private let reader: AVAssetReader
+        private let readers: [AVAssetReader]
         private let writer: AVAssetWriter
         private let pump: SamplePump
         private let observer: MotionObserver
@@ -66,12 +66,12 @@ extension AVSupport {
         private var pumping = false
         private var finishing = false
         private var completing = false
-        private var readerObservation: NSKeyValueObservation?
+        private var readerObservations: [NSKeyValueObservation] = []
         private var writerObservation: NSKeyValueObservation?
 
-        init(reader: AVAssetReader, writer: AVAssetWriter,
+        init(readers: [AVAssetReader], writer: AVAssetWriter,
              pairs: [(AVAssetReaderOutput, AVAssetWriterInput)], observer: MotionObserver) {
-            self.reader = reader
+            self.readers = readers
             self.writer = writer
             pump = SamplePump(pairs)
             self.observer = observer
@@ -95,9 +95,11 @@ extension AVSupport {
             queue.async {
                 self.continuation = continuation
                 guard !self.stopped else { self.stop(); return }
-                self.readerObservation = self.reader.observe(\.status) { [weak self] reader, _ in
-                    if reader.status == .failed {
-                        self?.fail("reader: \(String(describing: reader.error))")
+                self.readerObservations = self.readers.map { reader in
+                    reader.observe(\.status) { [weak self] reader, _ in
+                        if reader.status == .failed {
+                            self?.fail("reader: \(String(describing: reader.error))")
+                        }
                     }
                 }
                 self.writerObservation = self.writer.observe(\.status) { [weak self] writer, _ in
@@ -105,10 +107,12 @@ extension AVSupport {
                         self?.fail("writer: \(String(describing: writer.error))")
                     }
                 }
-                guard self.reader.startReading() else {
-                    self.fail("reader: \(String(describing: self.reader.error))")
-                    self.stop()
-                    return
+                for reader in self.readers {
+                    guard !self.stopped, reader.startReading() else {
+                        self.fail("reader: \(String(describing: reader.error))")
+                        self.stop()
+                        return
+                    }
                 }
                 guard !self.stopped else { self.stop(); return }
                 guard self.writer.startWriting() else {
@@ -138,7 +142,7 @@ extension AVSupport {
                 pump.stop()
                 return
             }
-            reader.cancelReading()
+            for reader in readers { reader.cancelReading() }
             observer.didCancelReader()
             writer.cancelWriting()
             if !finishing { complete() }
@@ -147,7 +151,7 @@ extension AVSupport {
         private func lanesFinished() {
             pumping = false
             observer.didJoinLanes()
-            if reader.status == .failed { fail("reader: \(String(describing: reader.error))") }
+            if let reader = readers.first(where: { $0.status == .failed }) { fail("reader: \(String(describing: reader.error))") }
             guard !stopped else { stop(); return }
             finishing = true
             writer.finishWriting {
@@ -165,12 +169,12 @@ extension AVSupport {
         private func complete() {
             guard !completing else { return }
             completing = true
-            readerObservation = nil
+            readerObservations = []
             writerObservation = nil
             // The writer is terminal. Fence callbacks already queued by AVFoundation too.
             // Any later callback sees its lane closed and cannot read or append.
             pump.fence(queue: queue) {
-                self.observer.didJoin(self.reader.status, self.writer.status)
+                self.observer.didJoin(self.readers.first?.status ?? .unknown, self.writer.status)
                 let error: (any Error)? = self.lock.withLock {
                     if self.cancelled { return CancellationError() }
                     return self.failure
