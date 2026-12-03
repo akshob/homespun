@@ -426,8 +426,11 @@ final class BackupCoordinator {
                 }
                 try await store.release(lease)
                 if lease.stage != .preparation, !retired, !suspended, generation == mine {
-                    retryAttempts[operation.id] = nil
-                    if retryAttempts.isEmpty { event(.recovered) }
+                    let reconnected = (retryAttempts.removeValue(forKey: operation.id) ?? 0) > 0
+                    if reconnected {
+                        event(.recovered)
+                        wakeForAvailability()
+                    } else if retryAttempts.isEmpty { event(.recovered) }
                 }
             } catch {
                 do {

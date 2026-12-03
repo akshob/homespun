@@ -67,7 +67,10 @@ counts, complete verification, no attention/retry notice and no status gap over 
 The app shares one `NWPathMonitor` and one reference-counted Homespun Bonjour browser.
 Path recovery/interface changes, a resolved paired service (matching both its saved service
 name and pinned fingerprint hint), and returning to the foreground immediately clear device
-deferrals/backoff and kick uploads, bulk result discovery and server-info refresh. A Bonjour
+deferrals/backoff and kick uploads, bulk result discovery and server-info refresh. The first
+successful upload/finalization retry does the same for the rest of the selection; the status
+doesn't wait for every previously deferred item to finish before admitting that the connection
+has recovered. A Bonjour
 hint only wakes the existing client: it neither authorises credentials nor changes its address.
 Only the existing pinned-TLS relocation path can move credentials to a verified new address.
 
@@ -79,7 +82,7 @@ there is no offline polling. Widgets do not contact the server.
 
 | Source | Eligible foreground cadence (delays after completion/failure) | Per-request timeout |
 |---|---|---|
-| Upload/finalization retry wake | 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
+| Upload/finalization retry wake | Per operation: 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event. At most two upload stages and one finalizer | Default 60 s |
 | Bulk result feed/snapshot | Healthy server: 1, 2, 4, 8, 15, then 30 seconds. After failures: 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
 | Continued processing | Shares the same retry/discovery owners; waits on changes, no separate one-second network/CPU poll | Same requests as above |
 | Outbox commands/delivery acknowledgements | Due after 30, 60, 120, 240, 480, 960, 1920, then 3600 s, drained by bulk discovery (never faster than due) | Default 60 s |

@@ -138,7 +138,8 @@ import UIKit
         private let chunkLimit: Int64?
         private let waitForReadyOnCompletion: Bool
         private let appendBarrier: OneShotBarrier?
-        private var appendFailure: URLError.Code?
+        private let appendFailure: URLError.Code?
+        private var appendFailures: Int
         private var changesFailure: URLError.Code?
         private var completedUploads = 0
         private(set) var requestAttempts = 0
@@ -153,6 +154,7 @@ import UIKit
              chunkLimit: Int64? = nil, appendBarrier: OneShotBarrier? = nil,
              waitForReadyOnCompletion: Bool = false,
              appendFailure: URLError.Code? = nil,
+             appendFailures: Int = 1,
              beforeVerify: @escaping @Sendable (BackupAPI.Version) async -> Void = { _ in }) {
             self.base = base
             baseURL = address ?? base.baseURL
@@ -162,6 +164,7 @@ import UIKit
             self.waitForReadyOnCompletion = waitForReadyOnCompletion
             self.appendBarrier = appendBarrier
             self.appendFailure = appendFailure
+            self.appendFailures = appendFailures
             self.beforeVerify = beforeVerify
         }
 
@@ -216,8 +219,8 @@ import UIKit
             requestAttempts += 1
             await appendBarrier?.pause()
             try Task.checkCancellation()
-            if let code = appendFailure {
-                appendFailure = nil
+            if let code = appendFailure, appendFailures > 0 {
+                appendFailures -= 1
                 throw URLError(code)
             }
             let next = try await base.append(bytes, uploadID: uploadID, offset: offset)
@@ -952,6 +955,45 @@ import UIKit
                 await statusClock.advanceAll()
                 try await eventually { job.backupWait == nil }
                 #expect(Set(await controlled?.admittedUploadIDs ?? []).count == 1)
+            } catch {
+                await barrier.release()
+                throw error
+            }
+        }
+    }
+
+    @Test func theFirstRecoveredUploadWakesTheWholeDeferredSelection() async throws {
+        let time = RetryTime(), retryClock = DiscoveryClock(), statusClock = DiscoveryClock()
+        let discoveryClock = DiscoveryClock(), barrier = OneShotBarrier(pauseAt: 4)
+        try await withAdmissionJob(remote: {
+            ControlledRemote($0, appendBarrier: barrier, appendFailure: .cannotConnectToHost, appendFailures: 2)
+        }, job: {
+            CompactJob(settings: $0, ledger: $1, discoverySleep: { try await discoveryClock.sleep($0) },
+                retrySleep: { try await retryClock.sleep($0) }, retryNow: { time.now() },
+                statusNow: { time.now() }, statusSleep: { try await statusClock.sleep($0) })
+        }) { fixture, job, _ in
+            do {
+                job.setVisible(true)
+                let ids = try [sample(fixture.session.library, "photo").id, sample(fixture.session.library, "video").id]
+                #expect(await job.enqueue(ids) == Set(ids))
+                try await eventually {
+                    let operations = try await job.ledger.store.currentOperations(ids, namespace: job.ledger.namespace)
+                    return operations.count == 2 && operations.allSatisfy { $0.notBefore != nil && $0.lease == nil }
+                }
+                try await eventually { await retryClock.waiting == 1 }
+                time.advance(6)
+                try await eventually {
+                    await statusClock.advanceAll()
+                    return job.backupWait == .connection
+                }
+                #expect(await retryClock.advance())
+                try await eventually {
+                    let held = await barrier.arrivals == 4
+                    return held && job.retainedCount == 1 && job.backupWait == nil
+                }
+                #expect(BackupStatusWords.destination(wait: job.backupWait, server: "polonium") == "Backing up to polonium")
+                #expect(job.queueProblem == nil)
+                await barrier.release()
             } catch {
                 await barrier.release()
                 throw error
