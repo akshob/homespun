@@ -152,7 +152,9 @@ final class BackupCoordinator {
 
     func wakeForAvailability() {
         updatePresence()
-        guard visible, networkAvailable, !retired, !suspended, context != nil, availabilityWork == nil else { return }
+        guard visible, networkAvailable, !retired, !suspended, availabilityWork == nil else { return }
+        event(.availabilityChanged)
+        guard context != nil else { return }
         let mine = generation
         availabilityWork = Task {
             defer { availabilityWork = nil; signalOpportunityChange() }
@@ -165,7 +167,6 @@ final class BackupCoordinator {
                       let context, !Task.isCancelled else { return }
                 try await store.clearDeferrals(bindingID: context.binding.id)
                 retryAttempts = [:]
-                event(.availabilityChanged)
                 drive()
                 discoveryImmediately = true
                 scheduleDiscovery()
@@ -344,11 +345,10 @@ final class BackupCoordinator {
     }
 
     func setVisible(_ visible: Bool) {
-        let becameVisible = visible && !self.visible
         self.visible = visible
         updatePresence()
         if !visible { discovery?.task.cancel(); retryWake?.task.cancel(); signalOpportunityChange() }
-        else if becameVisible {
+        else {
             if network != nil || presence != nil { wakeForAvailability() }
             drive()
             scheduleDiscovery()

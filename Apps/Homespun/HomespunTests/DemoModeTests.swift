@@ -999,6 +999,25 @@ import UIKit
         func send(_ found: ServerDiscovery.Found) { for observer in Array(observers.values) { observer(found) } }
     }
 
+    @Test func availabilityRefreshesBeforeAQueueContextHasLoaded() async throws {
+        let fixture = try await Fixture.make(), network = TestNetwork()
+        let settings = AppSettings(defaults: fixture.session.defaults, photos: fixture.session.library,
+            tokens: fixture.session.tokens, session: fixture.session.server.clientSession, isDemo: true)
+        let job = CompactJob(settings: settings, ledger: fixture.ledger, network: network)
+        var refreshes = 0
+        let handler = job.coordinator.event
+        job.coordinator.event = {
+            handler($0)
+            if case .availabilityChanged = $0 { refreshes += 1 }
+        }
+        job.setVisible(true)
+        #expect(refreshes == 1 && job.bindingContext == nil)
+        network.send(.init(satisfied: true))
+        try await eventually { refreshes > 1 }
+        await job.stopAndWait()
+        try await job.ledger.store.close()
+    }
+
     @Test(arguments: [false, true])
     func unavailablePathsMakeNoRequestsAndPathEventsResumeImmediately(cellularOnly: Bool) async throws {
         let network = TestNetwork(), retryClock = DiscoveryClock()

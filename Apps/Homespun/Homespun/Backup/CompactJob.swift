@@ -268,6 +268,7 @@ final class CompactJob {
             Task { [weak self] in
                 guard let self, !retired, !suspended else { return }
                 await settings.refreshServerInfo()
+                if coordinator.context == nil, settings.isPaired { await refreshQueue() }
             }
         }
     }
