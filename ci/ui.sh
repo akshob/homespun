@@ -19,6 +19,7 @@ stamp segment.start
 timed simulator.slot take_sim_slot
 SIM=$(new_simulator $TYPE "HS CI $NAME $PORT") || exit 1
 DATA=$CI_STATE/servers/$NAME-$PORT; rm -rf $DATA; mkdir -p $DATA/originals
+prepare_test_server_log $DATA.log
 PIDFILE=$DATA/server.pid
 MOVEPORT=$(( PORT + 1000 ))
 SERVER="" STUB="" WATCH=""
@@ -41,7 +42,6 @@ cleanup() {
         kill -0 $SERVER 2>/dev/null && kill -KILL $SERVER 2>/dev/null
         wait $SERVER 2>/dev/null
     fi
-    cp $DATA.log $RESULTS/$NAME-server.log 2>/dev/null
     remove_simulator $SIM
     rm -rf $DATA
     stamp cleanup.end
@@ -88,6 +88,7 @@ if [[ -z ${SERVERLESS:-} ]]; then
     print online > $CONTROL
     (
         child="" currentData=$DATA currentPort=$PORT currentLog=$DATA.log activeBinary=$SERVER_BIN
+        lastJobCheck=0
         stop_server() {
             [[ -z $child ]] && return
             stop_test_server $child
@@ -160,6 +161,10 @@ if [[ -z ${SERVERLESS:-} ]]; then
                     esac
                     rm -f $ACTIONFILE
                 fi
+            fi
+            if [[ -n $child ]] && (( EPOCHSECONDS - lastJobCheck >= 5 )); then
+                lastJobCheck=$EPOCHSECONDS
+                sample_long_running_jobs $currentData $child
             fi
             sleep 0.2
         done

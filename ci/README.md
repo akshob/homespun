@@ -244,6 +244,9 @@ Every test-server stop allows ten seconds for graceful shutdown. Before SIGKILL 
 sampler. Stack samples and stop logs accompany the lane's results and its always-uploaded
 timing artifact, alongside the rendered `summary.log`. The server logs each legacy/v2
 job's start, finish and elapsed duration.
+Server logs are written directly into the artifact directory, so forced job cancellation
+cannot lose them before teardown copies run. A current-server lease still active after
+five minutes also triggers one stack sample of the server and its direct workers.
 
 The immutable 1.0 `oldapp` lane isolates ServerTab test8 between its preceding and following
 tests on the same simulator. Test8 has no Xcode in-place retry: after a failure, the supervisor

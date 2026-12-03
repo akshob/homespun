@@ -224,9 +224,9 @@ struct BackupWorker: Service {
         try await budget.run(lane == "photo" ? .photo : .video) {
             guard let job = try await catalog.claimBackupJob(lane: lane, owner: owner) else { return false }
             let started = ContinuousClock.now
-            logger.info("versioned job started", metadata: ["job": "\(job.id)", "lane": "\(lane)"])
+            logger.info("versioned job started", metadata: ["job": "\(job.id)", "manifest": "\(job.manifest)", "lane": "\(lane)"])
             defer { logger.info("versioned job finished", metadata: [
-                "job": "\(job.id)", "lane": "\(lane)", "duration": "\(ContinuousClock.now - started)"
+                "job": "\(job.id)", "manifest": "\(job.manifest)", "lane": "\(lane)", "duration": "\(ContinuousClock.now - started)"
             ]) }
             do {
                 try await withThrowingTaskGroup(of: Void.self) { group in

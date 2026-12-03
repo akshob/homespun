@@ -115,6 +115,34 @@ stop_test_server 12345
         self.assertEqual((self.root / "signals").read_text(), "12345\nsample\n-KILL\n")
         self.assertEqual(len(list(self.root.glob("probe-server-sample-12345-*.txt"))), 1)
 
+    def test_server_log_is_retained_without_teardown_copy(self):
+        run = self.run_zsh("""
+mkdir -p $RESULTS/state
+prepare_test_server_log $RESULTS/state/server.log
+print started >> $RESULTS/state/server.log
+rm $RESULTS/state/server.log
+rmdir $RESULTS/state
+""")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((self.root / "probe-server.log").read_text(), "started\n")
+
+    def test_long_job_samples_only_owned_workers_once_per_fenced_lease(self):
+        run = self.run_zsh("""
+fixtureJob=legacy-1-owner-1
+sqlite3() { [[ $* == *backup_jobs* ]] || print -r -- $fixtureJob; }
+ps() { printf '200 100\\n300 999\\n'; }
+sample_test_server() { print -r -- "$1" >> $RESULTS/sampled; }
+sample_long_running_jobs $RESULTS/state 100 100
+sample_long_running_jobs $RESULTS/state 100 399
+sample_long_running_jobs $RESULTS/state 100 400
+sample_long_running_jobs $RESULTS/state 100 500
+fixtureJob=legacy-1-owner-2
+sample_long_running_jobs $RESULTS/state 100 501
+sample_long_running_jobs $RESULTS/state 100 801
+""")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((self.root / "sampled").read_text(), "100\n200\n100\n200\n")
+
     def test_filter_stamps_xctest_and_swift_testing_and_preserves_pipeline_status(self):
         for output in ("Test Case 'synthetic' started.\nTest Case 'synthetic' passed (1.0 seconds).",
                        "◇ Test run started.\n✔ Test run with 2 tests passed after 1.0 seconds."):
