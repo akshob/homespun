@@ -178,7 +178,8 @@ enum BackupStatusWords {
     }
 
     static func title(_ status: BackupStatus, server: String) -> String {
-        if status.isActive, status.phase != .blocked, let waiting = waitingTitle(status.wait, server: server) {
+        if status.isActive, status.phase != .blocked, status.phase != .paused,
+           let waiting = waitingTitle(status.wait, server: server) {
             return waiting
         }
         let counts = status.counts

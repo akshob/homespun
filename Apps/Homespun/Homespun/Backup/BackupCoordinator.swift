@@ -246,6 +246,7 @@ final class BackupCoordinator {
         }
         if let workspace { try await workspace.collectReleasedFiles() }
         await changed([])
+        if visible, network != nil || presence != nil { wakeForAvailability() }
         try await reconcile()
     }
 
@@ -932,23 +933,6 @@ final class BackupCoordinator {
                         continue
                     }
 
-                    private func waitForOpportunityChange() async {
-                        let id = UUID()
-                        await withTaskCancellationHandler {
-                            await withCheckedContinuation { continuation in
-                                if Task.isCancelled { continuation.resume() }
-                                else { opportunityWaiters[id] = continuation }
-                            }
-                        } onCancel: {
-                            Task { @MainActor [weak self] in self?.opportunityWaiters.removeValue(forKey: id)?.resume() }
-                        }
-                    }
-
-                    private func signalOpportunityChange() {
-                        let waiters = Array(opportunityWaiters.values)
-                        opportunityWaiters = [:]
-                        for waiter in waiters { waiter.resume() }
-                    }
                     for task in work { await task.value }
                 } while !Task.isCancelled
             } onCancel: {
@@ -966,6 +950,24 @@ final class BackupCoordinator {
             }
             throw error
         }
+    }
+
+    private func waitForOpportunityChange() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() }
+                else { opportunityWaiters[id] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.opportunityWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    private func signalOpportunityChange() {
+        let waiters = Array(opportunityWaiters.values)
+        opportunityWaiters = [:]
+        for waiter in waiters { waiter.resume() }
     }
 
     func retryDeferredNow() async throws {

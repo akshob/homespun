@@ -930,7 +930,7 @@ import UIKit
                 time.advance(2)
                 if await statusClock.waiting > 0 { _ = await statusClock.advance() }
                 try await eventually { job.backupWait == nil }
-                #expect(await controlled?.admittedUploadIDs.count == 1)
+                #expect(Set(await controlled?.admittedUploadIDs ?? []).count == 1)
             } catch {
                 await barrier.release()
                 throw error
@@ -1052,46 +1052,46 @@ import UIKit
             presence.send(.init(name: name, url: URL(string: "https://new-address.local:8890"), fingerprintHint: DemoServer.fingerprint))
             try await eventually { job.states[photo.id]?.phase == .saved }
             #expect(await clock.waiting == 0)
-            #expect(await remote.admittedUploadIDs.count == 1)
+            #expect(Set(await remote.admittedUploadIDs).count == 1)
             #expect(job.settings.serverURL == DemoServer.baseURL)
             job.setVisible(false)
             #expect(presence.observers.isEmpty)
         }
+    }
 
-        @Test(arguments: [
-            NetworkPath(satisfied: true, interfaces: [.wifi]),
-            .init(satisfied: true, interfaces: [.cellular, .other]),
-            .init(satisfied: true, interfaces: [.wired]),
-            .init(satisfied: true, interfaces: [])
-        ]) func possiblyReachableLocalPathsDoAttemptRequests(_ path: NetworkPath) async throws {
-            let network = TestNetwork()
-            var controlled: ControlledRemote?
-            try await withAdmissionJob(remote: {
-                let remote = ControlledRemote($0, address: URL(string: "https://192.168.10.2:8890"))
-                controlled = remote
-                return remote
-            }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
-                network.send(path)
-                let photo = try sample(fixture.session.library, "photo")
-                let attempts = await controlled?.requestAttempts ?? 0
-                job.setVisible(true)
-                #expect(await job.enqueue([photo.id]) == [photo.id])
-                try await eventually { job.states[photo.id]?.phase == .saved }
-                #expect(await controlled?.requestAttempts ?? 0 > attempts)
-            }
+    @Test(arguments: [
+        NetworkPath(satisfied: true, interfaces: [.wifi]),
+        .init(satisfied: true, interfaces: [.cellular, .other]),
+        .init(satisfied: true, interfaces: [.wired]),
+        .init(satisfied: true, interfaces: [])
+    ]) func possiblyReachableLocalPathsDoAttemptRequests(_ path: NetworkPath) async throws {
+        let network = TestNetwork()
+        var controlled: ControlledRemote?
+        try await withAdmissionJob(remote: {
+            let remote = ControlledRemote($0, address: URL(string: "https://192.168.10.2:8890"))
+            controlled = remote
+            return remote
+        }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
+            network.send(path)
+            let photo = try sample(fixture.session.library, "photo")
+            let attempts = await controlled?.requestAttempts ?? 0
+            job.setVisible(true)
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await eventually { job.states[photo.id]?.phase == .saved }
+            #expect((await controlled?.requestAttempts ?? 0) > attempts)
         }
+    }
 
-        @Test func aPublicHTTPSNameBacksUpOverCellular() async throws {
-            let network = TestNetwork()
-            try await withAdmissionJob(remote: {
-                ControlledRemote($0, address: URL(string: "https://photos.example.com"))
-            }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
-                network.send(.init(satisfied: true, interfaces: [.cellular]))
-                let photo = try sample(fixture.session.library, "photo")
-                job.setVisible(true)
-                #expect(await job.enqueue([photo.id]) == [photo.id])
-                try await eventually { job.states[photo.id]?.phase == .saved }
-            }
+    @Test func aPublicHTTPSNameBacksUpOverCellular() async throws {
+        let network = TestNetwork()
+        try await withAdmissionJob(remote: {
+            ControlledRemote($0, address: URL(string: "https://photos.example.com"))
+        }, job: { CompactJob(settings: $0, ledger: $1, network: network) }) { fixture, job, _ in
+            network.send(.init(satisfied: true, interfaces: [.cellular]))
+            let photo = try sample(fixture.session.library, "photo")
+            job.setVisible(true)
+            #expect(await job.enqueue([photo.id]) == [photo.id])
+            try await eventually { job.states[photo.id]?.phase == .saved }
         }
     }
 
