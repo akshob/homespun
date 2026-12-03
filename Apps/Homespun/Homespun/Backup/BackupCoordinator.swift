@@ -699,8 +699,9 @@ final class BackupCoordinator {
                     if restart, discoveryAgain, visible, !retired, !suspended, generation == mine { scheduleDiscovery() }
                 }
             }
-            let delays = [1, 2, 4, 8, 15, 30, 60, 120]
-            var attempt = 0
+            let delays = [1, 2, 4, 8, 15, 30]
+            let retryDelays = [5, 15, 30, 60, 120]
+            var attempt = 0, failures = 0
             while !retired, visible, networkAvailable, !suspended, generation == mine {
                 do {
                     try Task.checkCancellation()
@@ -713,12 +714,17 @@ final class BackupCoordinator {
                         return
                     }
                     if discoveryImmediately { discoveryImmediately = false }
-                    else { try await discoverySleep(.seconds(delays[min(attempt, delays.count - 1)])) }
+                    else {
+                        let delay = failures == 0 ? delays[min(attempt, delays.count - 1)]
+                            : retryDelays[min(failures - 1, retryDelays.count - 1)]
+                        try await discoverySleep(.seconds(delay))
+                    }
                     guard !retired, visible, networkAvailable, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     try await sync.synchronize(context)
                     guard !retired, visible, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
+                    failures = 0
                     if retryAttempts.isEmpty { event(.recovered) }
                     drive()
                     signalOpportunityChange()
@@ -737,6 +743,7 @@ final class BackupCoordinator {
                         restart = false
                         return
                     }
+                    failures = min(failures + 1, retryDelays.count)
                 }
                 attempt = min(attempt + 1, delays.count - 1)
             }

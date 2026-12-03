@@ -80,7 +80,7 @@ there is no offline polling. Widgets do not contact the server.
 | Source | Eligible foreground cadence (delays after completion/failure) | Per-request timeout |
 |---|---|---|
 | Upload/finalization retry wake | 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
-| Bulk result feed/snapshot | 1, 2, 4, 8, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
+| Bulk result feed/snapshot | Healthy server: 1, 2, 4, 8, 15, then 30 seconds. After failures: 5, 15, 30, 60, then 120 seconds; immediate on an availability/foreground event | Default 60 s |
 | Continued processing | Shares the same retry/discovery owners; waits on changes, no separate one-second network/CPU poll | Same requests as above |
 | Outbox commands/delivery acknowledgements | Due after 30, 60, 120, 240, 480, 960, 1920, then 3600 s, drained by bulk discovery (never faster than due) | Default 60 s |
 | Server information | On foreground, availability event, Automatic Mode or explicit screen refresh; coalesced, no production timer. One immediate confirmation of a known-good result is allowed | 12 s each; capability negotiation uses default 60 s when due (10 min cache) |

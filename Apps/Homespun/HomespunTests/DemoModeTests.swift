@@ -854,6 +854,8 @@ import UIKit
                 #expect(status.isActive && status.counts.serverQueued + status.counts.serverProcessing == 1)
                 #expect(job.measuresBackupFrames)
             }
+            #expect(await clock.intervals.prefix(7) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8),
+                                                        .seconds(15), .seconds(30), .seconds(30)])
             try await eventually { await clock.waiting == 1 }
             let sleeps = await clock.intervals.count
             job.setVisible(false)
@@ -863,6 +865,14 @@ import UIKit
             try await eventually {
                 let count = await clock.intervals.count, waiting = await clock.waiting
                 return count > sleeps && waiting == 1
+            }
+            for delay in [5, 15, 30, 60, 120, 120] {
+                await remote.failNextChanges(.cannotConnectToHost)
+                #expect(await clock.advance())
+                try await eventually {
+                    let waiting = await clock.waiting, last = await clock.intervals.last
+                    return waiting == 1 && last == .seconds(delay)
+                }
             }
             await remote.release()
             #expect(await clock.advance())
