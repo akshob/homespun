@@ -418,8 +418,9 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         let old = field.value as? String ?? ""
-        field.tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "Unfinished family phone")
+        XCTAssertEqual(field.value as? String, "Unfinished family phone", "typing didn't replace the folded draft")
         // Exercise the stack/split handoff before relying on the host's separate rotation action.
         for (index, name) in ["landscape", "folded", "landscape", "portrait", "folded"].enumerated() {
             pose(name, file: poses)
@@ -459,7 +460,7 @@ final class DuoLayoutUITests: XCTestCase {
         pose("landscape", file: poses)
         XCTAssertTrue(app.wait(wide: true))
         XCTAssertTrue(field.waitForExistence(timeout: 15))
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + confirmed)
         XCTAssertEqual(field.value as? String, confirmed)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
@@ -478,7 +479,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         // A new draft loads /devices again rather than trusting the locally confirmed setting.
         XCTAssertEqual(field.value as? String, confirmed, "the server did not retain the landscape rename")
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: confirmed.count) + old)
         let restoreSave = app.buttons["device.name.save"]
         XCTAssertTrue(restoreSave.exists && restoreSave.isEnabled)
@@ -626,7 +627,7 @@ final class DuoLayoutUITests: XCTestCase {
             attach(app, "\(pose), Details drag \(startY)")
             XCTAssertTrue(usable, "\(pose): a Details column drag lost the viewer or Done")
         }
-        app.buttons["details.done"].tap()
+        app.buttons["details.done"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(details.waitForNonExistence(timeout: 5), "\(pose): Details didn't close")
         app.closeItem()
         app.assertTabFrames(tabs)
