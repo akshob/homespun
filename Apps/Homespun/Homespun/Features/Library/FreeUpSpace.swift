@@ -52,17 +52,20 @@ struct FreeUpSpaceScreen: View {
 
     var body: some View {
         @Bindable var review = session.review
-        // Back history belongs to the session, not to either presentation's stack.
         NavigationStack {
-            FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
-                             close: session.close) { review.select($0) }
+            Group {
+                if wide, reviewing, !pairs.isEmpty {
+                    whole
+                } else {
+                    FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
+                                     close: session.close) { review.select($0) }
+                }
+            }
                 .navigationTitle("Free Up Space")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { closeButton }
                 .navigationDestination(isPresented: $review.showingComparison) {
-                    if wide, reviewing, !pairs.isEmpty {
-                        whole.navigationBarBackButtonHidden().toolbar { closeButton }
-                    } else if let pair = review.selected {
+                    if let pair = review.selected {
                         CompareView(model: AppModel.current, compactIdentifier: pair.compact, comparison: review.comparison)
                             .safeAreaBar(edge: .bottom) {
                                 KeepOriginalButton(controller: controller, session: session, pair: pair) { review.showingComparison = false }
@@ -78,9 +81,6 @@ struct FreeUpSpaceScreen: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled(busy)
         .task(id: originals) { await loadPairs() }
-        .onChange(of: wide, initial: true) { _, wide in
-            if wide, reviewing, review.selected != nil { review.showingComparison = true }
-        }
         .onChange(of: reviewing) { _, reviewing in
             if !reviewing {
                 review.showingComparison = false
@@ -106,13 +106,13 @@ struct FreeUpSpaceScreen: View {
                     comparison
                     Divider()
                     FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, brief: true,
-                                     close: session.close) { review.select($0) }
+                                     close: session.close) { review.selected = $0 }
                         .frame(height: min(300, proxy.size.height * 0.34))
                 }
             } else {
                 HStack(spacing: 0) {
                     FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, grid: true,
-                                     close: session.close) { review.select($0) }
+                                     close: session.close) { review.selected = $0 }
                         .frame(width: min(400, max(320, proxy.size.width * 0.36)))
                     Divider()
                     comparison
@@ -155,7 +155,6 @@ struct FreeUpSpaceScreen: View {
         }
         session.pairs = found
         review.reconcile(found)
-        if wide, reviewing, review.selected != nil { review.showingComparison = true }
     }
 }
 

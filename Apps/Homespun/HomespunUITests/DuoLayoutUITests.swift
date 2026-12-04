@@ -263,6 +263,10 @@ final class DuoLayoutUITests: XCTestCase {
             pose(name, file: poses)
             if name == "folded" {
                 XCTAssertTrue(app.wait(width: 0..<500))
+                let selected = app.buttons.matching(identifier: "remove.compare")
+                    .matching(NSPredicate(format: "value == %@", identity ?? "")).firstMatch
+                XCTAssertTrue(selected.waitForExistence(timeout: 15) && selected.isSelected, "folding lost the chosen copy")
+                selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15))
             } else {
                 XCTAssertTrue(app.wait(wide: name == "landscape"))
@@ -280,6 +284,10 @@ final class DuoLayoutUITests: XCTestCase {
         }
         pose("folded", file: poses)
         XCTAssertTrue(app.wait(width: 0..<500))
+        let selected = app.buttons.matching(identifier: "remove.compare")
+            .matching(NSPredicate(format: "value == %@", identity ?? "")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 15) && selected.isSelected)
+        selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15), "folding left the active comparison")
         XCTAssertTrue(app.segmentedControls["compare.mode"].buttons["Original"].isSelected)
         app.goBack()
@@ -355,9 +363,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(app.wait(width: 0..<500))
         XCTAssertTrue(sheet.waitForExistence(timeout: 15), "folding didn't return to a sheet")
         assertFullHeightSheet(app)
-        XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 10), "folding lost the active copy")
         attach(app, "freeup-\(origin)-folded-again")
-        backFromFreeUpCompare(app)
         XCTAssertTrue(selected.waitForExistence(timeout: 10) && selected.isSelected, "folding lost review selection")
         XCTAssertEqual(app.buttons["remove.confirm"].label, approval)
         let close = app.buttons["remove.close"]
