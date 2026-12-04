@@ -263,12 +263,13 @@ struct MainTabView: View {
     }
 }
 
-@MainActor struct FreeUpRequest: Identifiable {
+struct FreeUpRequest: Identifiable {
+    let id: UUID
     let session: FreeUpSession
-    var id: UUID { session.id }
 
-    init(scope: Set<String>?, wide: Bool) {
+    @MainActor init(scope: Set<String>?, wide: Bool) {
         session = FreeUpSession(scope: scope, wide: wide)
+        id = session.id
     }
 }
 

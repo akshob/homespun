@@ -109,7 +109,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips", "-resetDemo", "-holdDemoPreparation"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         app.openTab("Server")
         XCTAssertTrue(app.scrollSidebar(to: app.buttons["settings.help"]))
@@ -140,7 +140,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         if app.gridItems("Ready to free up").count < 2 { _ = app.compactOldestOnScreen(2) }
         checkActivity(app, pose: "landscape")
@@ -158,7 +158,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         app.choose("grid.filter", "Videos")
         let videos = NSPredicate(format: "label BEGINSWITH 'Video'")
@@ -497,7 +497,7 @@ final class DuoLayoutUITests: XCTestCase {
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         for name in ["landscape", "portrait"] {
             pose(name, file: poses)
-            app.launch()
+            app.launchForTesting()
             let progress = app.buttons["job.progress"]
             if progress.exists {
                 XCTAssertFalse(progress.label.hasPrefix("Preparing backup"),
