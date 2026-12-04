@@ -11,7 +11,6 @@ import Testing
                      FreeUpPair(original: "second", compact: "copy-2")]
         session.pairs = pairs
         session.review.select(pairs[1])
-        session.review.path = []
         session.review.comparison.mode = .original
         session.review.comparison.split = 0.7
         session.somethingWrong = true
@@ -26,7 +25,7 @@ import Testing
             #expect(session.isPresented && !session.finished)
             #expect(request.id == session.id && request.session === session)
             #expect(session.scope == ["second"] && session.pairs == pairs)
-            #expect(session.review.selected == pairs[1])
+            #expect(session.review.selected == pairs[1] && session.review.path == [pairs[1]])
             #expect(session.review.comparison.mode == .original && session.review.comparison.split == 0.7)
             #expect(session.somethingWrong && session.howItWorks && session.columnOffset.y == 120)
         }
@@ -42,11 +41,12 @@ import Testing
     func protectedWorkDefersTheSwapUntilItFinishes(blocker: String) {
         let session = FreeUpSession(scope: nil, wide: false)
         session.review.select(.init(original: "original", compact: "copy"))
-        session.review.showingComparison = blocker == "compare"
+        session.comparisonPresented = blocker == "compare"
         session.working = blocker == "confirmation"
         session.adapt(wide: true, removing: blocker == "removal")
         #expect(session.isPresented && !session.swapping && session.style == .compact)
         session.working = false
+        session.comparisonPresented = false
         session.review.path = []
         session.resume(removing: false)
         #expect(session.swapping && !session.isPresented)

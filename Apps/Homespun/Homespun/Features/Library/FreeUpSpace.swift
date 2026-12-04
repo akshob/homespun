@@ -76,6 +76,8 @@ struct FreeUpSpaceScreen: View {
                                     .padding(.horizontal, 24).padding(.bottom, 8)
                             }
                             .toolbar { closeButton }
+                            .onAppear { session.comparisonPresented = true }
+                            .onDisappear { session.comparisonPresented = false }
                     }
                 }
         }

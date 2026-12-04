@@ -13,6 +13,7 @@ final class FreeUpSession: Identifiable {
     var somethingWrong = false
     var howItWorks = false
     var working = false
+    var comparisonPresented = false
     var reviewPosition = ScrollPosition()
     @ObservationIgnored var reviewOffset: CGFloat = 0
     @ObservationIgnored var columnOffset = CGPoint.zero
@@ -30,7 +31,7 @@ final class FreeUpSession: Identifiable {
     }
 
     var blocksSwap: Bool {
-        working || (style == .compact && review.showingComparison)
+        working || comparisonPresented
     }
 
     func adapt(wide: Bool, removing: Bool) {

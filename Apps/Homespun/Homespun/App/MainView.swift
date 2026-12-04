@@ -304,6 +304,7 @@ struct FreeUpPresentation: ViewModifier {
                         .accessibilityValue("size=\(sizeClass == .regular ? "wide" : "compact"), "
                             + "style=\(String(describing: request?.session.style)), "
                             + "desired=\(String(describing: request?.session.desiredStyle)), "
+                            + "working=\(request?.session.working == true), compare=\(request?.session.comparisonPresented == true), "
                             + "blocked=\(request?.session.blocksSwap == true), swapping=\(request?.session.swapping == true)")
                         .allowsHitTesting(false)
                 }
