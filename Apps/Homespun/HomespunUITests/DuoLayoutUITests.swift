@@ -228,7 +228,7 @@ final class DuoLayoutUITests: XCTestCase {
             XCTAssertTrue(app.buttons["item.play"].waitForExistence(timeout: 10))
             app.buttons["item.compare"].tap()
             XCTAssertTrue(app.buttons["compare.play"].waitForExistence(timeout: 15), "the viewer's Compare isn't side by side")
-            backFromFreeUpCompare(app)
+            app.goBack()
             app.goBack()
             XCTAssertTrue(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 10))
         }
@@ -273,7 +273,7 @@ final class DuoLayoutUITests: XCTestCase {
                 if name == "landscape" {
                     let sheet = app.identified("remove.sheet")
                     XCTAssertTrue(sheet.exists, "a pushed Compare must defer the presentation swap")
-                    app.goBack()
+                    backFromFreeUpCompare(app)
                     XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "Back didn't resume the deferred swap")
                 }
                 let selected = app.buttons.matching(identifier: "remove.compare")
@@ -290,7 +290,7 @@ final class DuoLayoutUITests: XCTestCase {
         selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15), "folding left the active comparison")
         XCTAssertTrue(app.segmentedControls["compare.mode"].buttons["Original"].isSelected)
-        app.goBack()
+        backFromFreeUpCompare(app)
         app.buttons["remove.close"].tap()
         app.choose("grid.filter", "Photos and Videos")
     }
