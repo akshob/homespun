@@ -212,9 +212,7 @@ struct MainTabView: View {
         #endif
     }
 
-    /// Free Up Space: a sheet on a phone and iPhone Duo's cover; the whole screen on the open Duo,
-    /// for comparing side by side. Decided when it opens: folding or unfolding later changes its
-    /// layout, never its presentation (that would interrupt a removal).
+    /// The stable tab shell owns the review across adaptive presentations.
     private func openFreeUp(_ scope: Set<String>?) {
         freeUp = FreeUpRequest(scope: scope, wide: sizeClass == .regular)
     }
@@ -266,35 +264,98 @@ struct MainTabView: View {
 }
 
 struct FreeUpRequest: Identifiable {
-    let id = UUID()
-    let scope: Set<String>?
-    let wide: Bool
+    let id: UUID
+    let session: FreeUpSession
+
+    @MainActor init(scope: Set<String>?, wide: Bool) {
+        session = FreeUpSession(scope: scope, wide: wide)
+        id = session.id
+    }
 }
 
-/// Choose once on opening: folding changes the layout, not the presentation.
+/// Dismiss before re-presenting, without completing the review during a fold/unfold handoff.
 struct FreeUpPresentation: ViewModifier {
     let model: AppModel
     @Binding var request: FreeUpRequest?
     var onDismiss: () -> Void = {}
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var adaptation: Task<Void, Never>?
+    #if DEBUG
+    @State private var dismissals = 0
+    #endif
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(item: presentation(wide: true), onDismiss: dismissed) {
-                FreeUpSpaceScreen(controller: model.library, scope: $0.scope)
+            .fullScreenCover(item: presentation(.wide), onDismiss: dismissed) {
+                FreeUpSpaceScreen(controller: model.library, session: $0.session)
             }
-            .sheet(item: presentation(wide: false), onDismiss: dismissed) {
-                FreeUpSpaceScreen(controller: model.library, scope: $0.scope)
+            .sheet(item: presentation(.compact), onDismiss: dismissed) {
+                FreeUpSpaceScreen(controller: model.library, session: $0.session)
             }
+            .onChange(of: sizeClass) { _, _ in adapt() }
+            .onChange(of: request?.id) { _, _ in adapt() }
+            .onChange(of: request?.session.blocksSwap) { _, _ in resume() }
+            .onChange(of: model.library.isRemoving) { _, _ in resume() }
+            #if DEBUG
+            .overlay(alignment: .topLeading) {
+                if ProcessInfo.processInfo.arguments.contains("-probeFreeUp") {
+                    Text("\(dismissals)").font(.caption2)
+                        .accessibilityIdentifier("remove.dismissals")
+                        .accessibilityValue("size=\(sizeClass == .regular ? "wide" : "compact"), "
+                            + "style=\(String(describing: request?.session.style)), "
+                            + "desired=\(String(describing: request?.session.desiredStyle)), "
+                            + "working=\(request?.session.working == true), compare=\(request?.session.comparisonPresented == true), "
+                            + "intent=\(request?.session.review.showingComparison == true), "
+                            + "blocked=\(request?.session.blocksSwap == true), swapping=\(request?.session.swapping == true)")
+                        .allowsHitTesting(false)
+                }
+            }
+            #endif
     }
 
-    private func presentation(wide: Bool) -> Binding<FreeUpRequest?> {
-        Binding(get: { request?.wide == wide ? request : nil }, set: { request = $0 })
+    private func presentation(_ style: FreeUpSession.Style) -> Binding<FreeUpRequest?> {
+        Binding(get: {
+            guard let request, request.session.style == style, request.session.isPresented else { return nil }
+            return request
+        }, set: { value in
+            guard value == nil, let session = request?.session, session.style == style, !session.swapping else { return }
+            session.close()
+        })
+    }
+
+    private func resume() {
+        withoutAnimation { request?.session.resume(removing: model.library.isRemoving) }
+    }
+
+    private func adapt() {
+        adaptation?.cancel()
+        guard let session = request?.session else { return }
+        let wide = sizeClass == .regular
+        // A full-height presentation can suspend the presenter's view-bound .task.
+        adaptation = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            withoutAnimation { session.adapt(wide: wide, removing: model.library.isRemoving) }
+        }
+    }
+
+    private func withoutAnimation(_ action: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, action)
     }
 
     private func dismissed() {
+        guard let session = request?.session else { return }
+        var finished = false
+        withoutAnimation { finished = session.presentationDismissed() }
+        guard finished else { return }
+        request = nil
         model.library.dismissRemoval()
         Task { await model.library.refresh() }
         onDismiss()
+        #if DEBUG
+        dismissals += 1
+        #endif
     }
 }
 

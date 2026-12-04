@@ -109,7 +109,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips", "-resetDemo", "-holdDemoPreparation"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         app.openTab("Server")
         XCTAssertTrue(app.scrollSidebar(to: app.buttons["settings.help"]))
@@ -140,7 +140,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         if app.gridItems("Ready to free up").count < 2 { _ = app.compactOldestOnScreen(2) }
         checkActivity(app, pose: "landscape")
@@ -158,7 +158,7 @@ final class DuoLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         pose("landscape", file: poses)
-        app.launch()
+        app.launchForTesting()
         app.pair(address: address, code: code)
         app.choose("grid.filter", "Videos")
         let videos = NSPredicate(format: "label BEGINSWITH 'Video'")
@@ -263,9 +263,19 @@ final class DuoLayoutUITests: XCTestCase {
             pose(name, file: poses)
             if name == "folded" {
                 XCTAssertTrue(app.wait(width: 0..<500))
+                let selected = app.buttons.matching(identifier: "remove.compare")
+                    .matching(NSPredicate(format: "value == %@", identity ?? "")).firstMatch
+                XCTAssertTrue(selected.waitForExistence(timeout: 15) && selected.isSelected, "folding lost the chosen copy")
+                selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                 XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15))
             } else {
                 XCTAssertTrue(app.wait(wide: name == "landscape"))
+                if name == "landscape" {
+                    let sheet = app.identified("remove.sheet")
+                    XCTAssertTrue(sheet.exists, "a pushed Compare must defer the presentation swap")
+                    backFromFreeUpCompare(app)
+                    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10), "Back didn't resume the deferred swap")
+                }
                 let selected = app.buttons.matching(identifier: "remove.compare")
                     .matching(NSPredicate(format: "value == %@", identity ?? "")).firstMatch
                 XCTAssertTrue(selected.waitForExistence(timeout: 15) && selected.isSelected, "adaptation selected another item")
@@ -274,11 +284,119 @@ final class DuoLayoutUITests: XCTestCase {
         }
         pose("folded", file: poses)
         XCTAssertTrue(app.wait(width: 0..<500))
+        let selected = app.buttons.matching(identifier: "remove.compare")
+            .matching(NSPredicate(format: "value == %@", identity ?? "")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 15) && selected.isSelected)
+        selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15), "folding left the active comparison")
         XCTAssertTrue(app.segmentedControls["compare.mode"].buttons["Original"].isSelected)
-        app.goBack()
+        backFromFreeUpCompare(app)
         app.buttons["remove.close"].tap()
         app.choose("grid.filter", "Photos and Videos")
+    }
+
+    @MainActor func testFreeUpFollowsFoldWithoutCompletingTheReview() throws {
+        try checkFreeUpFoldHandoff(fromViewer: false)
+    }
+
+    @MainActor func testItemViewerFreeUpFollowsFold() throws {
+        try checkFreeUpFoldHandoff(fromViewer: true)
+    }
+
+    @MainActor private func checkFreeUpFoldHandoff(fromViewer: Bool) throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let poses = environment["DUO_POSE_FILE"], let address = environment["HOMESPUN_SERVER"],
+              let code = environment["HOMESPUN_PAIRING_CODE"] else {
+            throw XCTSkip("Needs the iPhone Duo pose driver and a test server.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments += ["-onboardingComplete", "YES", "-hideTips", "-trialConfirmed", "YES", "-probeFreeUp"]
+        pose("folded", file: poses)
+        app.launchWithFeatures()
+        app.pair(address: address, code: code)
+        app.choose("grid.filter", "Photos")
+        if app.gridItems("Ready to free up").count < 3 { _ = app.compactOldestOnScreen(3) }
+        if fromViewer {
+            let ready = app.gridItems("Ready to free up").allElementsBoundByIndex.first { app.isOnScreen($0) }
+            XCTAssertNotNil(ready)
+            ready?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["item.action"].waitForExistence(timeout: 10))
+            app.buttons["item.action"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            let offer = app.buttons["accessory.action"]
+            XCTAssertTrue(offer.waitForExistence(timeout: 20))
+            offer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        let sheet = app.identified("remove.sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        assertFullHeightSheet(app)
+        let copies = app.buttons.matching(identifier: "remove.compare")
+        let chosen = copies.element(boundBy: fromViewer ? 0 : 1)
+        XCTAssertTrue(chosen.waitForExistence(timeout: 10))
+        let identity = chosen.value as? String ?? ""
+        for attempt in 0..<4 where !app.isOnScreen(chosen) || chosen.frame.maxY > app.frame.maxY - 180 {
+            app.swipeUpInContent(attempt: attempt)
+        }
+        chosen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15))
+        let showOriginal = app.segmentedControls["compare.mode"].buttons["Original"]
+        showOriginal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        backFromFreeUpCompare(app)
+        XCTAssertTrue(sheet.buttons["remove.keepOriginal"].waitForNonExistence(timeout: 10), "Back didn't leave Compare")
+        XCTAssertTrue(app.buttons["remove.confirm"].waitForExistence(timeout: 10))
+        let approval = app.buttons["remove.confirm"].label
+        let origin = fromViewer ? "viewer" : "library"
+        attach(app, "freeup-\(origin)-folded-full")
+
+        pose("landscape", file: poses)
+        XCTAssertTrue(app.wait(wide: true))
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 15),
+                      "unfolding left the sheet up: \(app.staticTexts["remove.dismissals"].firstMatch.value ?? "")")
+        XCTAssertTrue(app.identified("remove.wide").waitForExistence(timeout: 15), "unfolding didn't open the wide presentation")
+        XCTAssertTrue(showOriginal.waitForExistence(timeout: 10) && showOriginal.isSelected, "unfolding reset the comparison choice")
+        let sideBySide = app.segmentedControls["compare.mode"].buttons["Side by Side"]
+        XCTAssertTrue(sideBySide.exists)
+        sideBySide.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let original = app.descendants(matching: .any)["compare.image.original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 15),
+                      "wide comparison isn't side by side: \(app.segmentedControls["compare.mode"].debugDescription)")
+        let selected = copies.matching(NSPredicate(format: "value == %@", identity)).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 10) && selected.isSelected, "unfolding lost the chosen copy")
+        XCTAssertLessThanOrEqual(selected.frame.maxX, original.frame.minX + 1, "review isn't beside the comparison")
+        XCTAssertEqual(app.buttons["remove.confirm"].label, approval, "unfolding changed the approved scope")
+        attach(app, "freeup-\(origin)-unfolded-side-by-side")
+
+        pose("folded", file: poses)
+        XCTAssertTrue(app.wait(width: 0..<500))
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15), "folding didn't return to a sheet")
+        assertFullHeightSheet(app)
+        attach(app, "freeup-\(origin)-folded-again")
+        XCTAssertTrue(selected.waitForExistence(timeout: 10) && selected.isSelected, "folding lost review selection")
+        XCTAssertEqual(app.buttons["remove.confirm"].label, approval)
+        let close = app.buttons["remove.close"]
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+        let count = app.staticTexts["remove.dismissals"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        XCTAssertEqual(count.label, "1", "fold swaps completed or refreshed the request")
+        if fromViewer { app.closeItem() }
+        app.choose("grid.filter", "Photos and Videos")
+    }
+
+    @MainActor private func assertFullHeightSheet(_ app: XCUIApplication,
+                                                 file: StaticString = #filePath, line: UInt = #line) {
+        let screen = app.windows.firstMatch.frame, sheet = app.identified("remove.sheet").frame
+        XCTAssertGreaterThan(sheet.height, screen.height * 0.9, "Free Up opened at a short detent", file: file, line: line)
+        XCTAssertLessThan(sheet.minY - screen.minY, screen.height * 0.1, file: file, line: line)
+        XCTAssertEqual(sheet.maxY, screen.maxY, accuracy: 2, file: file, line: line)
+    }
+
+    @MainActor private func backFromFreeUpCompare(_ app: XCUIApplication) {
+        let sheet = app.identified("remove.sheet")
+        let strip = sheet.buttons["BackButton"].firstMatch
+        let back = strip.exists ? strip : sheet.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "no Back inside Free Up")
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     @MainActor func testUnfinishedNameAndFocusSurviveAdaptiveNavigation() throws {
@@ -300,8 +418,9 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         let old = field.value as? String ?? ""
-        field.tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "Unfinished family phone")
+        XCTAssertEqual(field.value as? String, "Unfinished family phone", "typing didn't replace the folded draft")
         // Exercise the stack/split handoff before relying on the host's separate rotation action.
         for (index, name) in ["landscape", "folded", "landscape", "portrait", "folded"].enumerated() {
             pose(name, file: poses)
@@ -341,7 +460,7 @@ final class DuoLayoutUITests: XCTestCase {
         pose("landscape", file: poses)
         XCTAssertTrue(app.wait(wide: true))
         XCTAssertTrue(field.waitForExistence(timeout: 15))
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + confirmed)
         XCTAssertEqual(field.value as? String, confirmed)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
@@ -360,7 +479,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         // A new draft loads /devices again rather than trusting the locally confirmed setting.
         XCTAssertEqual(field.value as? String, confirmed, "the server did not retain the landscape rename")
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: confirmed.count) + old)
         let restoreSave = app.buttons["device.name.save"]
         XCTAssertTrue(restoreSave.exists && restoreSave.isEnabled)
@@ -404,7 +523,7 @@ final class DuoLayoutUITests: XCTestCase {
         app.launchArguments += ["-onboardingComplete", "YES", "-hideTips"]
         for name in ["landscape", "portrait"] {
             pose(name, file: poses)
-            app.launch()
+            app.launchForTesting()
             let progress = app.buttons["job.progress"]
             if progress.exists {
                 XCTAssertFalse(progress.label.hasPrefix("Preparing backup"),
@@ -508,7 +627,7 @@ final class DuoLayoutUITests: XCTestCase {
             attach(app, "\(pose), Details drag \(startY)")
             XCTAssertTrue(usable, "\(pose): a Details column drag lost the viewer or Done")
         }
-        app.buttons["details.done"].tap()
+        app.buttons["details.done"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(details.waitForNonExistence(timeout: 5), "\(pose): Details didn't close")
         app.closeItem()
         app.assertTabFrames(tabs)

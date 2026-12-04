@@ -158,6 +158,11 @@ the Library's layout. Back or a downward swipe returns it to the thumbnail of th
 Close Details or any other sheet first to swipe the viewer closed. On iPhone, Details opens
 at half height: page the photo above it, expand the sheet, or swipe it down to close.
 On the open iPhone Duo, Details is a column beside the photo.
+Free Up Space opens as a full-height sheet on the cover and a full-screen review beside
+the comparison when unfolded. Folding returns to the review with the chosen copy still selected;
+unfolding resumes its comparison beside the review.
+The cover uses only the large detent, including on later visits. Presentation changes wait
+for an active removal, Keep Original confirmation, or a pushed Compare page to finish.
 Connection and backup messages also float above the content: appearing or disappearing changes
 the scroll range, not the visible cells, tabs or title.
 Backup progress stays visible for the whole saved selection, including connection retries and

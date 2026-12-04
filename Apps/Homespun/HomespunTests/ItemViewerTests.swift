@@ -336,17 +336,17 @@ import UIKit
         let pairs = (0..<3).map { FreeUpPair(original: "original-\($0)", compact: "copy-\($0)") }
         let review = FreeUpReview()
         review.reconcile(pairs)
-        review.path = [pairs[2]]
+        review.select(pairs[2])
         let comparison = review.comparison
         comparison.mode = .original
         comparison.split = 0.27
         review.reconcile(pairs)
-        #expect(review.selected == pairs[2] && review.path == [pairs[2]])
+        #expect(review.selected == pairs[2] && review.showingComparison)
         #expect(review.comparison === comparison && comparison.mode == .original && comparison.split == 0.27)
-        review.path = []
+        review.showingComparison = false
         #expect(review.selected == pairs[2])
         review.showingComparison = true
-        #expect(review.path == [pairs[2]])
+        #expect(review.showingComparison && review.selected == pairs[2])
         review.reconcile(Array(pairs.prefix(2)))
         #expect(review.selected == pairs[0])
     }
