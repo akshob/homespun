@@ -145,6 +145,12 @@ Temporary connection failures leave selections saved and retry with backoff whil
 active, showing a neutral “Waiting for…” message rather than Needs Attention. Successful
 reconnection clears the queue notice; Try Again clears it before rechecking. Persistent processing,
 identity and storage problems still need attention.
+After a five-second connection grace, non-executing items show a waiting badge, not a spinner,
+and Library, Activity, Details and the status accessory agree. Returning to the app, a network
+path change or the paired server reappearing on Bonjour wakes the saved selection immediately.
+Fallback retries run only while the app is open on a potentially usable network, capped at
+two minutes; a home-only address is not retried on cellular without a VPN/other interface.
+Background Bonjour presence is used only after setup has already observed Local Network access.
 
 Videos play in the item viewer, with Play/Pause and a position slider below the picture.
 The viewer zooms over the whole app from the tapped thumbnail, without changing the tabs or

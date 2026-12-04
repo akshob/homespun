@@ -47,6 +47,21 @@ final class BackupCoordinator {
     private let discoverySleep: @Sendable (Duration) async throws -> Void
     private let retrySleep: @Sendable (Duration) async throws -> Void
     private let retryNow: @Sendable () -> Date
+    private let network: (any NetworkAvailabilitySource)?
+    private let presence: (any ServerPresenceSource)?
+    private var networkObservation: UUID?
+    private var presenceObservation: UUID?
+    private var availabilityWork: Task<Void, Never>?
+    private var opportunityWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var discoveryImmediately = false
+    private var backgroundConnectionFailed = false
+    private var networkAvailable: Bool {
+        guard let network else { return true }
+        return context.map { network.path.canReach($0.remote.baseURL) } ?? network.path.satisfied
+    }
+    private var discoveryAllowed: Bool {
+        networkAvailable && (visible || backgroundOpportunities > 0 && !backgroundConnectionFailed)
+    }
     private var retryWake: RetryWake?
     private var retryAttempts: [UUID: Int] = [:]
     private var resultSync: ResultSync
@@ -71,9 +86,11 @@ final class BackupCoordinator {
     enum Event {
         case deferred(UUID, BackupStore.Stage, any Error)
         case itemFailed(UUID, any Error)
+        case leaseStarted(UUID)
         case leaseEnded(UUID)
         case syncFailed(any Error)
         case recovered
+        case availabilityChanged
     }
     var event: @MainActor (Event) -> Void = { _ in }
     var driverIdleGate: (@Sendable () async -> Void)?
@@ -82,15 +99,86 @@ final class BackupCoordinator {
     init(store: BackupStore, photos: any PhotoSource, namespace: String,
          discoverySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          retrySleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-         retryNow: @escaping @Sendable () -> Date = { Date() }) {
+         retryNow: @escaping @Sendable () -> Date = { Date() },
+         network: (any NetworkAvailabilitySource)? = nil,
+         presence: (any ServerPresenceSource)? = nil) {
         self.store = store
         self.photos = photos
         self.namespace = namespace
         self.discoverySleep = discoverySleep
         self.retrySleep = retrySleep
         self.retryNow = retryNow
+        self.network = network
+        self.presence = presence
         resultSync = ResultSync(store: store)
         configureSync()
+        networkObservation = network?.observe { [weak self] _ in
+            Task { @MainActor [weak self] in self?.networkChanged() }
+        }
+    }
+
+    private func networkChanged() {
+        guard !retired, !suspended else { return }
+        updatePresence()
+        if networkAvailable {
+            wakeForAvailability()
+        } else {
+            retryWake?.task.cancel()
+            discovery?.task.cancel()
+            driver?.cancel()
+            resultSync.cancel()
+            for work in active.values { work.task.cancel() }
+            if visible { event(.syncFailed(URLError(.notConnectedToInternet))) }
+        }
+        signalOpportunityChange()
+    }
+
+    func serverAppeared(_ found: ServerDiscovery.Found, serviceName: String?, pins: Set<ServerKeyFingerprint>) {
+        guard let url = found.url, url.scheme == "https",
+              let fingerprint = found.fingerprintHint, pins.contains(fingerprint),
+              serviceName == nil || found.name == serviceName else { return }
+        wakeForAvailability()
+    }
+
+    var pairedService: (@MainActor () -> (name: String?, pins: Set<ServerKeyFingerprint>))?
+
+    private func updatePresence() {
+        if !visible || !networkAvailable || network?.path.cellularOnly == true || retired || suspended {
+            if let presenceObservation { presence?.removeObserver(presenceObservation) }
+            presenceObservation = nil
+        } else if presenceObservation == nil, context != nil {
+            presenceObservation = presence?.observe { [weak self] found in
+                guard let self, let paired = pairedService?() else { return }
+                serverAppeared(found, serviceName: paired.name, pins: paired.pins)
+            }
+        }
+    }
+
+    func wakeForAvailability() {
+        updatePresence()
+        guard visible, networkAvailable, !retired, !suspended, availabilityWork == nil else { return }
+        event(.availabilityChanged)
+        guard context != nil else { return }
+        let mine = generation
+        availabilityWork = Task {
+            defer { availabilityWork = nil; signalOpportunityChange() }
+            do {
+                retryWake?.task.cancel()
+                let oldDiscovery = discovery
+                discovery = nil
+                oldDiscovery?.task.cancel()
+                await oldDiscovery?.task.value
+                guard visible, networkAvailable, !retired, !suspended, generation == mine,
+                      let context, !Task.isCancelled else { return }
+                try await store.clearDeferrals(bindingID: context.binding.id)
+                retryAttempts = [:]
+                backgroundConnectionFailed = false
+                drive()
+                scheduleDiscovery(immediate: true)
+            } catch {
+                if !AppSettings.isCancellation(error) { event(.syncFailed(error)) }
+            }
+        }
     }
 
     private func configureSync() {
@@ -114,6 +202,9 @@ final class BackupCoordinator {
             return
         }
         generation &+= 1
+        availabilityWork?.cancel()
+        let previousAvailability = availabilityWork
+        availabilityWork = nil
         retryWake?.task.cancel()
         let previousRetry = retryWake
         retryWake = nil
@@ -131,6 +222,7 @@ final class BackupCoordinator {
         await previousDriver?.value
         await previousDiscovery?.task.value
         await previousRetry?.task.value
+        await previousAvailability?.value
         let previous = active.values.map(\.task)
         for task in previous { await task.value }
         if let old { BackupExecutionSessions.release(old.session.id) }
@@ -148,6 +240,7 @@ final class BackupCoordinator {
         }
         guard !retired, generation == mine else { throw CancellationError() }
         self.context = context
+        updatePresence()
         BackupExecutionSessions.claim(context.session.id)
         workspace = .init(store: store, policy: policy)
         resultSync = ResultSync(store: store)
@@ -163,6 +256,7 @@ final class BackupCoordinator {
         }
         if let workspace { try await workspace.collectReleasedFiles() }
         await changed([])
+        if visible, network != nil || presence != nil { wakeForAvailability() }
         try await reconcile()
     }
 
@@ -225,6 +319,7 @@ final class BackupCoordinator {
 
     func reconcile() async throws {
         guard !retired, !suspended, let context else { return }
+        guard networkAvailable else { throw URLError(.notConnectedToInternet) }
         drive()
         do { try await resultSync.synchronize(context) }
         catch {
@@ -232,6 +327,7 @@ final class BackupCoordinator {
             throw error
         }
         if !retired, !suspended, self.context?.binding.id == context.binding.id, retryAttempts.isEmpty { event(.recovered) }
+        backgroundConnectionFailed = false
         drive()
         scheduleDiscovery()
     }
@@ -256,12 +352,18 @@ final class BackupCoordinator {
 
     func setVisible(_ visible: Bool) {
         self.visible = visible
-        if !visible { discovery?.task.cancel(); retryWake?.task.cancel() }
-        else { drive(); scheduleDiscovery() }
+        updatePresence()
+        if !visible { discovery?.task.cancel(); retryWake?.task.cancel(); signalOpportunityChange() }
+        else {
+            if network != nil || presence != nil { wakeForAvailability() }
+            drive()
+            scheduleDiscovery()
+        }
     }
 
     private func drive() {
-        guard !retired, !suspended, !schedulingPaused, visible || backgroundOpportunities > 0,
+        guard !retired, !suspended, !schedulingPaused, networkAvailable, visible || !backgroundConnectionFailed,
+              visible || backgroundOpportunities > 0,
               context != nil, workspace != nil else { return }
         guard driver == nil else { driveAgain = true; return }
         let mine = generation
@@ -289,10 +391,12 @@ final class BackupCoordinator {
                             operations = continuing + operations.filter { !started.contains($0.id) }
                         }
                         for operation in operations {
-                            guard slots > 0, !retired, !suspended, !schedulingPaused, generation == mine,
+                            guard slots > 0, !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
+                                  visible || !backgroundConnectionFailed,
                                   visible || backgroundOpportunities > 0, !Task.isCancelled else { break }
                             guard let lease = try await store.claim(operation.id, stage: stage) else { continue }
-                            guard !retired, !suspended, !schedulingPaused, generation == mine,
+                            guard !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
+                                  visible || !backgroundConnectionFailed, !Task.isCancelled,
                                   visible || backgroundOpportunities > 0, self.context?.binding.id == context.binding.id else {
                                 try await store.deferLease(lease)
                                 continue
@@ -331,8 +435,12 @@ final class BackupCoordinator {
                 }
                 try await store.release(lease)
                 if lease.stage != .preparation, !retired, !suspended, generation == mine {
-                    retryAttempts[operation.id] = nil
-                    if retryAttempts.isEmpty { event(.recovered) }
+                    let reconnected = (retryAttempts.removeValue(forKey: operation.id) ?? 0) > 0
+                    if reconnected {
+                        backgroundConnectionFailed = false
+                        event(.recovered)
+                        wakeForAvailability()
+                    } else if retryAttempts.isEmpty { event(.recovered) }
                 }
             } catch {
                 do {
@@ -345,8 +453,10 @@ final class BackupCoordinator {
                         AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) deferred \(delay, privacy: .public)s: \(String(describing: space), privacy: .public)")
                         event(.deferred(operation.id, lease.stage, error))
                     } else if ServerClient.isTransient(error) {
+                        backgroundConnectionFailed = true
+                        if !visible { discovery?.task.cancel() }
                         let attempt = retryAttempts[operation.id, default: 0]
-                        let delays: [TimeInterval] = [5, 15, 30, 60, 120, 300]
+                        let delays: [TimeInterval] = [5, 15, 30, 60, 120]
                         retryAttempts[operation.id] = min(attempt + 1, delays.count - 1)
                         try await store.deferLease(lease, until: retryNow().addingTimeInterval(delays[min(attempt, delays.count - 1)]))
                         AppLog.job.notice("backup \(lease.stage.rawValue, privacy: .public) retry \(attempt + 1, privacy: .public): \(Telemetry.Event.code(error), privacy: .public)")
@@ -375,6 +485,7 @@ final class BackupCoordinator {
             active[operation.id] = nil
             localWork(active.count)
             event(.leaseEnded(operation.id))
+            signalOpportunityChange()
             await changed([operation.id])
             if !retired, generation == mine {
                 drive()
@@ -383,13 +494,16 @@ final class BackupCoordinator {
         }
         active[operation.id] = .init(stage: lease.stage, task: task)
         localWork(active.count)
+        event(.leaseStarted(operation.id))
+        signalOpportunityChange()
     }
 
     private func scheduleRetry(generation mine: Int) async throws {
-        guard !retired, !suspended, !schedulingPaused, generation == mine,
-              visible || backgroundOpportunities > 0, let context else { return }
+        guard !retired, !suspended, !schedulingPaused, networkAvailable, generation == mine,
+              visible, let context else { return }
         let date = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow())
-        guard !retired, !suspended, generation == mine, self.context?.binding.id == context.binding.id else { return }
+        guard !retired, !suspended, !schedulingPaused, visible, networkAvailable,
+              generation == mine, self.context?.binding.id == context.binding.id else { return }
         guard let date else {
             retryWake?.task.cancel()
             retryWake = nil
@@ -402,10 +516,11 @@ final class BackupCoordinator {
         let task = Task {
             defer { if retryWake?.id == id { retryWake = nil } }
             do { try await sleep(.seconds(delay)) } catch { return }
-            guard !Task.isCancelled, !retired, !suspended, generation == mine,
+            guard !Task.isCancelled, !retired, !suspended, networkAvailable, visible, generation == mine,
                   self.context?.binding.id == context.binding.id else { return }
             if retryWake?.id == id { retryWake = nil }
             drive()
+            signalOpportunityChange()
         }
         retryWake = .init(id: id, date: date, task: task)
     }
@@ -586,8 +701,10 @@ final class BackupCoordinator {
         }
     }
 
-    private func scheduleDiscovery() {
-        guard visible, !retired, !suspended, context != nil else { return }
+    private func scheduleDiscovery(immediate: Bool = false) {
+        guard discoveryAllowed, !retired, !suspended, context != nil else { return }
+        guard availabilityWork == nil || immediate else { discoveryAgain = true; return }
+        if immediate { discoveryImmediately = true }
         guard discovery == nil else { discoveryAgain = true; return }
         let mine = generation, id = UUID()
         discoveryAgain = false
@@ -596,12 +713,14 @@ final class BackupCoordinator {
             defer {
                 if discovery?.id == id {
                     discovery = nil
-                    if restart, discoveryAgain, visible, !retired, !suspended, generation == mine { scheduleDiscovery() }
+                    if restart, discoveryAgain, discoveryAllowed, !retired, !suspended, generation == mine { scheduleDiscovery() }
                 }
+                signalOpportunityChange()
             }
             let delays = [1, 2, 4, 8, 15, 30]
-            var attempt = 0
-            while !retired, visible, !suspended, generation == mine {
+            let retryDelays = [5, 15, 30, 60, 120]
+            var attempt = 0, failures = 0
+            while !retired, discoveryAllowed, !suspended, generation == mine {
                 do {
                     try Task.checkCancellation()
                     discoveryAgain = false
@@ -612,17 +731,26 @@ final class BackupCoordinator {
                         if discoveryAgain { continue }
                         return
                     }
-                    try await discoverySleep(.seconds(delays[min(attempt, delays.count - 1)]))
-                    guard !retired, visible, !suspended, generation == mine,
+                    if discoveryImmediately { discoveryImmediately = false }
+                    else {
+                        let delay = failures == 0 ? delays[min(attempt, delays.count - 1)]
+                            : retryDelays[min(failures - 1, retryDelays.count - 1)]
+                        try await discoverySleep(.seconds(delay))
+                    }
+                    guard !retired, discoveryAllowed, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
                     try await sync.synchronize(context)
-                    guard !retired, visible, !suspended, generation == mine,
+                    guard !retired, discoveryAllowed, !suspended, generation == mine,
                           self.context?.binding.id == context.binding.id else { return }
+                    failures = 0
+                    backgroundConnectionFailed = false
                     if retryAttempts.isEmpty { event(.recovered) }
                     drive()
+                    signalOpportunityChange()
                 } catch {
                     if Task.isCancelled { return }
                     if error is CancellationError { continue }
+                    backgroundConnectionFailed = true
                     AppLog.job.notice("backup discovery retry: \(Telemetry.Event.code(error), privacy: .public)")
                     event(.syncFailed(error))
                     if let failure = error as? ServerClient.Failure,
@@ -635,6 +763,7 @@ final class BackupCoordinator {
                         restart = false
                         return
                     }
+                    failures = min(failures + 1, retryDelays.count)
                 }
                 attempt = min(attempt + 1, delays.count - 1)
             }
@@ -645,6 +774,7 @@ final class BackupCoordinator {
     func pause(only ids: Set<String>? = nil) async throws {
         guard let context else { return }
         schedulingPaused = true
+        signalOpportunityChange()
         driver?.cancel()
         retryWake?.task.cancel()
         for (id, work) in active {
@@ -695,6 +825,11 @@ final class BackupCoordinator {
         driver?.cancel()
         retryWake?.task.cancel()
         discovery?.task.cancel()
+        availabilityWork?.cancel()
+        if let networkObservation { network?.removeObserver(networkObservation) }
+        networkObservation = nil
+        updatePresence()
+        signalOpportunityChange()
         resultSync.retire()
         for work in active.values { work.task.cancel() }
     }
@@ -704,6 +839,7 @@ final class BackupCoordinator {
         await driver?.value
         await discovery?.task.value
         await retryWake?.task.value
+        await availabilityWork?.value
         await resultSync.stopAndWait()
         let tasks = active.values.map(\.task)
         for task in tasks { await task.value }
@@ -717,6 +853,9 @@ final class BackupCoordinator {
         driver?.cancel()
         retryWake?.task.cancel()
         discovery?.task.cancel()
+        availabilityWork?.cancel()
+        updatePresence()
+        signalOpportunityChange()
         resultSync.retire()
         for work in active.values { work.task.cancel() }
     }
@@ -726,6 +865,7 @@ final class BackupCoordinator {
         await driver?.value
         await discovery?.task.value
         await retryWake?.task.value
+        await availabilityWork?.value
         await resultSync.stopAndWait()
         let tasks = active.values.map(\.task)
         for task in tasks { await task.value }
@@ -738,6 +878,7 @@ final class BackupCoordinator {
     func resumeExecution(schedule: Bool = true) {
         guard !retired else { return }
         suspended = false
+        updatePresence()
         resultSync = ResultSync(store: store)
         configureSync()
         if schedule {
@@ -803,6 +944,7 @@ final class BackupCoordinator {
         defer {
             backgroundOpportunities -= 1
             opportunityIDs.remove(id)
+            if !visible, backgroundOpportunities == 0 { discovery?.task.cancel() }
             if visible, !suspended { drive() }
         }
         do {
@@ -815,20 +957,17 @@ final class BackupCoordinator {
                     let work = active.values.map(\.task)
                     if work.isEmpty {
                         if driver != nil { continue }
-                        guard !schedulingPaused, let context else { break }
-                        if continuous,
-                           let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow()) {
-                            try await Task.sleep(for: .seconds(max(0.1, min(1, retry.timeIntervalSince(retryNow())))))
-                            continue
-                        }
-                        if continuous, keepWaiting(),
-                           try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace) {
-                            try await Task.sleep(for: .seconds(1))
-                            try await resultSync.synchronize(context)
-                            continue
-                        }
-                        break
+                        guard continuous, networkAvailable, !schedulingPaused, let context else { break }
+                        let retry = try await store.nextDeviceRetry(binding: context.binding, namespace: namespace, now: retryNow())
+                        let pending = try await store.needsResultDiscovery(bindingID: context.binding.id, namespace: namespace)
+                        guard visible || !backgroundConnectionFailed && retry == nil else { break }
+                        guard retry != nil || keepWaiting() && pending else { break }
+                        if !active.isEmpty || driver != nil { continue }
+                        scheduleDiscovery()
+                        await waitForOpportunityChange()
+                        continue
                     }
+
                     for task in work { await task.value }
                 } while !Task.isCancelled
             } onCancel: {
@@ -846,6 +985,24 @@ final class BackupCoordinator {
             }
             throw error
         }
+    }
+
+    private func waitForOpportunityChange() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() }
+                else { opportunityWaiters[id] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.opportunityWaiters.removeValue(forKey: id)?.resume() }
+        }
+    }
+
+    private func signalOpportunityChange() {
+        let waiters = Array(opportunityWaiters.values)
+        opportunityWaiters = [:]
+        for waiter in waiters { waiter.resume() }
     }
 
     func retryDeferredNow() async throws {

@@ -85,6 +85,9 @@ final class BackupSmoothnessUITests: XCTestCase {
         var largestSampleGap: TimeInterval = 0
         var previousSample: Date?
         let deadline = started.addingTimeInterval(15 * 60)
+        let expectsOutage = (Int(environment["HOMESPUN_SMOOTH_OUTAGE"] ?? "") ?? 0) > 0
+        var waitingLibrarySamples = 0, waitingActivitySamples = 0
+        var capturedWaiting = Set<String>()
 
         while Date() < deadline {
             let tickStarted = Date()
@@ -111,7 +114,9 @@ final class BackupSmoothnessUITests: XCTestCase {
                     .contains(Self.value(line) ?? "")
             }
             let elapsed = observed.timeIntervalSince(started)
-            let event = "\(tab)\t\(visible)\t\(label)\t\(now)\t\(remote)\t\(problems.joined(separator: " | "))"
+            let waiting = lines.filter { $0.contains("identifier: 'asset'") && Self.value($0) == "Waiting" }.count
+            let working = lines.filter { $0.contains("identifier: 'asset'") && Self.value($0) == "Backing up" }.count
+            let event = "\(tab)\t\(visible)\t\(label)\t\(now)\t\(remote)\t\(problems.joined(separator: " | "))\twaiting=\(waiting),working=\(working)"
             timeline.append(String(format: "%.3f\t", elapsed) + event)
             if event != lastEvent {
                 print(String(format: "SMOOTH %.3f ", elapsed) + event)
@@ -120,6 +125,26 @@ final class BackupSmoothnessUITests: XCTestCase {
 
             if !problems.isEmpty {
                 violations.insert("Needs-attention / Try Again was shown: \(problems.joined(separator: " | "))")
+            }
+            if label.hasPrefix("Waiting for ") {
+                if tab == "Library", waiting > 0 {
+                    waitingLibrarySamples += 1
+                    if working > 5 { violations.insert("Deferred items kept spinning: \(working) visible working badges during connection wait.") }
+                }
+                if tab == "Activity" {
+                    waitingActivitySamples += 1
+                    if !now.hasPrefix("Waiting for ") { violations.insert("Activity disagreed with the waiting accessory: \(now)") }
+                }
+                if capturedWaiting.insert(tab).inserted {
+                    let attachment = XCTAttachment(string: hierarchy)
+                    attachment.name = "Waiting hierarchy \(tab)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    let screenshot = XCTAttachment(screenshot: app.screenshot())
+                    screenshot.name = "Waiting \(tab)"
+                    screenshot.lifetime = .keepAlways
+                    add(screenshot)
+                }
             }
             if visible {
                 if firstAppearance == nil { firstAppearance = observed }
@@ -206,6 +231,10 @@ final class BackupSmoothnessUITests: XCTestCase {
         XCTAssertLessThanOrEqual(longestAbsence, 1.5, "Running status disappeared while selected work remained.")
         XCTAssertLessThanOrEqual(longestActivityAbsence, 1.5, "Activity's Backing up status disappeared while selected work remained.")
         XCTAssertTrue(violations.isEmpty, violations.sorted().joined(separator: "\n"))
+        if expectsOutage {
+            XCTAssertGreaterThan(waitingLibrarySamples, 0, "The outage never showed waiting grid badges.")
+            XCTAssertGreaterThan(waitingActivitySamples, 0, "The outage never showed Activity and the accessory waiting together.")
+        }
         XCTAssertTrue(completed, "The \(selected)-item selection did not finish within 15 minutes; final=\(finalCounts).")
     }
 
