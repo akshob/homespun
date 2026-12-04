@@ -59,7 +59,7 @@ struct FreeUpSpaceScreen: View {
                     whole
                 } else {
                     FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
-                                     close: session.close) { review.select($0) }
+                                     close: session.close) { session.select($0, comparing: true) }
                 }
             }
                 .navigationTitle("Free Up Space")
@@ -107,13 +107,13 @@ struct FreeUpSpaceScreen: View {
                     comparison
                     Divider()
                     FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, brief: true,
-                                     close: session.close) { review.selected = $0 }
+                                     close: session.close) { session.select($0, comparing: false) }
                         .frame(height: min(300, proxy.size.height * 0.34))
                 }
             } else {
                 HStack(spacing: 0) {
                     FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, grid: true,
-                                     close: session.close) { review.selected = $0 }
+                                     close: session.close) { session.select($0, comparing: false) }
                         .frame(width: min(400, max(320, proxy.size.width * 0.36)))
                     Divider()
                     comparison
@@ -170,7 +170,7 @@ struct KeepOriginalButton: View {
     var body: some View {
         VStack(spacing: 6) {
             Button {
-                session.working = true
+                guard !controller.isRemoving, session.beginWork() else { return }
                 Task {
                     defer { session.working = false }
                     let done = await controller.keepOriginals([pair.original])
@@ -434,9 +434,9 @@ struct FreeUpSpacePanel: View {
             if !approved.isEmpty {
                 VStack(spacing: 8) {
                     Button {
+                        guard !controller.job.isRunning, !controller.isRemoving, session.beginWork() else { return }
                         // Looked at (or not) before anything is removed: the answer is this tap.
                         if trial { settings.trialConfirmed = true }
-                        session.working = true
                         Task {
                             defer { session.working = false }
                             await controller.freeUp(only: approved)

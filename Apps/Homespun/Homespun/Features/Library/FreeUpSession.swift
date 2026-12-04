@@ -34,6 +34,20 @@ final class FreeUpSession: Identifiable {
         working || comparisonPresented || (style == .compact && review.showingComparison)
     }
 
+    private var acceptsInput: Bool { isPresented && !swapping && !closing && !finished }
+
+    func select(_ pair: FreeUpPair, comparing: Bool) {
+        guard acceptsInput, !working else { return }
+        review.selected = pair
+        if comparing { review.showingComparison = true }
+    }
+
+    func beginWork() -> Bool {
+        guard acceptsInput, !working else { return false }
+        working = true
+        return true
+    }
+
     func adapt(wide: Bool, removing: Bool) {
         desiredStyle = wide ? .wide : .compact
         resume(removing: removing)
@@ -46,7 +60,7 @@ final class FreeUpSession: Identifiable {
     }
 
     func close() {
-        guard !finished else { return }
+        guard !finished, !working else { return }
         closing = true
         swapping = false
         isPresented = false

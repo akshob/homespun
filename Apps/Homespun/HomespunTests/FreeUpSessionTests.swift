@@ -61,7 +61,10 @@ import Testing
             let session = FreeUpSession(scope: nil, wide: true)
             session.working = true
             session.adapt(wide: false, removing: false)
-            if close { session.close() } else { session.adapt(wide: true, removing: false) }
+            if close {
+                session.working = false
+                session.close()
+            } else { session.adapt(wide: true, removing: false) }
             session.working = false
             session.resume(removing: false)
             #expect(!session.swapping)
@@ -80,5 +83,26 @@ import Testing
         session.adapt(wide: false, removing: false)
         #expect(!session.presentationDismissed())
         #expect(session.isPresented && session.style == .compact)
+    }
+
+    @Test func aCommittedHandoffRejectsLateActionsAndWorkRejectsClose() {
+        let session = FreeUpSession(scope: nil, wide: false)
+        let first = FreeUpPair(original: "first", compact: "copy-1")
+        let second = FreeUpPair(original: "second", compact: "copy-2")
+        session.select(first, comparing: false)
+        #expect(session.beginWork())
+        #expect(!session.beginWork())
+        session.close()
+        #expect(session.isPresented && !session.closing)
+        session.working = false
+        session.adapt(wide: true, removing: false)
+        #expect(!session.beginWork())
+        session.select(second, comparing: true)
+        #expect(session.review.selected == first && !session.review.showingComparison)
+        #expect(!session.presentationDismissed())
+        #expect(session.beginWork())
+        session.working = false
+        session.close()
+        #expect(!session.beginWork())
     }
 }
