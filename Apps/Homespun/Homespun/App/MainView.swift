@@ -305,6 +305,7 @@ struct FreeUpPresentation: ViewModifier {
                             + "style=\(String(describing: request?.session.style)), "
                             + "desired=\(String(describing: request?.session.desiredStyle)), "
                             + "working=\(request?.session.working == true), compare=\(request?.session.comparisonPresented == true), "
+                            + "intent=\(request?.session.review.showingComparison == true), "
                             + "blocked=\(request?.session.blocksSwap == true), swapping=\(request?.session.swapping == true)")
                         .allowsHitTesting(false)
                 }

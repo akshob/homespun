@@ -25,7 +25,7 @@ import Testing
             #expect(session.isPresented && !session.finished)
             #expect(request.id == session.id && request.session === session)
             #expect(session.scope == ["second"] && session.pairs == pairs)
-            #expect(session.review.selected == pairs[1] && session.review.path == [pairs[1]])
+            #expect(session.review.selected == pairs[1] && session.review.showingComparison)
             #expect(session.review.comparison.mode == .original && session.review.comparison.split == 0.7)
             #expect(session.somethingWrong && session.howItWorks && session.columnOffset.y == 120)
         }
@@ -47,7 +47,7 @@ import Testing
         #expect(session.isPresented && !session.swapping && session.style == .compact)
         session.working = false
         session.comparisonPresented = false
-        session.review.path = []
+        session.review.showingComparison = false
         session.resume(removing: false)
         #expect(session.swapping && !session.isPresented)
         #expect(!session.presentationDismissed())

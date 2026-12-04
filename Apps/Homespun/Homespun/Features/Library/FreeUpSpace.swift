@@ -14,14 +14,6 @@ final class FreeUpReview {
     var showingComparison = false
     let comparison = CompareModel()
 
-    var path: [FreeUpPair] {
-        get { showingComparison ? selected.map { [$0] } ?? [] : [] }
-        set {
-            showingComparison = !newValue.isEmpty
-            if let pair = newValue.last { selected = pair }
-        }
-    }
-
     func select(_ pair: FreeUpPair) {
         selected = pair
         showingComparison = true
@@ -59,17 +51,18 @@ struct FreeUpSpaceScreen: View {
     }
 
     var body: some View {
+        @Bindable var review = session.review
         // Back history belongs to the session, not to either presentation's stack.
-        NavigationStack(path: Binding(get: { review.path }, set: { review.path = $0 })) {
+        NavigationStack {
             FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
                              close: session.close) { review.select($0) }
                 .navigationTitle("Free Up Space")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { closeButton }
-                .navigationDestination(for: FreeUpPair.self) { pair in
+                .navigationDestination(isPresented: $review.showingComparison) {
                     if wide, reviewing, !pairs.isEmpty {
                         whole.navigationBarBackButtonHidden().toolbar { closeButton }
-                    } else {
+                    } else if let pair = review.selected {
                         CompareView(model: AppModel.current, compactIdentifier: pair.compact, comparison: review.comparison)
                             .safeAreaBar(edge: .bottom) {
                                 KeepOriginalButton(controller: controller, session: session, pair: pair) { review.showingComparison = false }

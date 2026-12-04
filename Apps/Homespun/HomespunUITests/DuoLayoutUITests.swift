@@ -332,6 +332,7 @@ final class DuoLayoutUITests: XCTestCase {
         chosen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15))
         backFromFreeUpCompare(app)
+        XCTAssertTrue(sheet.buttons["remove.keepOriginal"].waitForNonExistence(timeout: 10), "Back didn't leave Compare")
         XCTAssertTrue(app.buttons["remove.confirm"].waitForExistence(timeout: 10))
         let approval = app.buttons["remove.confirm"].label
         let origin = fromViewer ? "viewer" : "library"
