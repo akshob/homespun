@@ -31,7 +31,7 @@ final class FreeUpSession: Identifiable {
     }
 
     var blocksSwap: Bool {
-        working || comparisonPresented
+        working || comparisonPresented || (style == .compact && review.showingComparison)
     }
 
     func adapt(wide: Bool, removing: Bool) {
