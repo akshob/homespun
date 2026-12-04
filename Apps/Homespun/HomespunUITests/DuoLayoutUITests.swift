@@ -339,6 +339,8 @@ final class DuoLayoutUITests: XCTestCase {
         }
         chosen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["remove.keepOriginal"].waitForExistence(timeout: 15))
+        let showOriginal = app.segmentedControls["compare.mode"].buttons["Original"]
+        showOriginal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         backFromFreeUpCompare(app)
         XCTAssertTrue(sheet.buttons["remove.keepOriginal"].waitForNonExistence(timeout: 10), "Back didn't leave Compare")
         XCTAssertTrue(app.buttons["remove.confirm"].waitForExistence(timeout: 10))
@@ -351,8 +353,13 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 15),
                       "unfolding left the sheet up: \(app.staticTexts["remove.dismissals"].firstMatch.value ?? "")")
         XCTAssertTrue(app.identified("remove.wide").waitForExistence(timeout: 15), "unfolding didn't open the wide presentation")
+        XCTAssertTrue(showOriginal.waitForExistence(timeout: 10) && showOriginal.isSelected, "unfolding reset the comparison choice")
+        let sideBySide = app.segmentedControls["compare.mode"].buttons["Side by Side"]
+        XCTAssertTrue(sideBySide.exists)
+        sideBySide.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let original = app.descendants(matching: .any)["compare.image.original"]
-        XCTAssertTrue(original.waitForExistence(timeout: 15))
+        XCTAssertTrue(original.waitForExistence(timeout: 15),
+                      "wide comparison isn't side by side: \(app.segmentedControls["compare.mode"].debugDescription)")
         let selected = copies.matching(NSPredicate(format: "value == %@", identity)).firstMatch
         XCTAssertTrue(selected.waitForExistence(timeout: 10) && selected.isSelected, "unfolding lost the chosen copy")
         XCTAssertLessThanOrEqual(selected.frame.maxX, original.frame.minX + 1, "review isn't beside the comparison")

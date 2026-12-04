@@ -54,6 +54,7 @@ struct FreeUpSpaceScreen: View {
         @Bindable var review = session.review
         NavigationStack {
             Group {
+                // Inline review content must not become a pushed Compare during a hinge sweep.
                 if wide, reviewing, !pairs.isEmpty {
                     whole
                 } else {
