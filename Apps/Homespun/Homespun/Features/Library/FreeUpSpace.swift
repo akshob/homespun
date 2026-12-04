@@ -59,7 +59,7 @@ struct FreeUpSpaceScreen: View {
     }
 
     var body: some View {
-        // The native stack and its Back history survive both adaptive layouts.
+        // Back history belongs to the session, not to either presentation's stack.
         NavigationStack(path: Binding(get: { review.path }, set: { review.path = $0 })) {
             FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
                              close: session.close) { review.select($0) }
@@ -248,10 +248,14 @@ struct FreeUpSpacePanel: View {
                         case .checking(let message): checking(message)
                         case .done(let report): result(report)
                         }
-                        .scrollPosition($session.reviewPosition)
                     }
                     .padding(brief ? 16 : 24)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollPosition($session.reviewPosition)
+                .onAppear { session.reviewPosition.scrollTo(y: session.reviewOffset) }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                    session.reviewOffset = offset
                 }
             }
         }

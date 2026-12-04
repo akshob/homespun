@@ -14,6 +14,7 @@ final class FreeUpSession: Identifiable {
     var howItWorks = false
     var working = false
     var reviewPosition = ScrollPosition()
+    @ObservationIgnored var reviewOffset: CGFloat = 0
     @ObservationIgnored var columnOffset = CGPoint.zero
     private(set) var style: Style
     private(set) var desiredStyle: Style
@@ -25,7 +26,7 @@ final class FreeUpSession: Identifiable {
     init(scope: Set<String>?, wide: Bool) {
         self.scope = scope
         style = wide ? .wide : .compact
-        desiredStyle = style
+        desiredStyle = wide ? .wide : .compact
     }
 
     var blocksSwap: Bool {

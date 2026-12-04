@@ -21,15 +21,14 @@ struct FreeUpColumn<Head: View, Title: View, Tail: View>: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UICollectionView {
         let offset = session.columnOffset
-        let view = UICollectionView(frame: .zero, collectionViewLayout: FreeUpColumnLayout.make())
+        let view = FreeUpCollectionView(frame: .zero, collectionViewLayout: FreeUpColumnLayout.make())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.accessibilityIdentifier = "remove.review"
         context.coordinator.attach(to: view, library: library, scale: context.environment.displayScale)
         context.coordinator.session = session
         update(view, context.coordinator)
-        view.layoutIfNeeded()
-        view.setContentOffset(offset, animated: false)
+        view.restoreOffset = offset
         return view
     }
 
@@ -52,6 +51,18 @@ struct FreeUpColumn<Head: View, Title: View, Tail: View>: UIViewRepresentable {
 
     static func dismantleUIView(_ view: UICollectionView, coordinator: FreeUpColumnSource) {
         coordinator.grid.loader?.stopPreheatingAll()
+    }
+}
+
+private final class FreeUpCollectionView: UICollectionView {
+    var restoreOffset: CGPoint?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let offset = restoreOffset, bounds.height > 0, contentSize.height > 0 else { return }
+        restoreOffset = nil
+        let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+        setContentOffset(CGPoint(x: offset.x, y: min(bottom, max(-adjustedContentInset.top, offset.y))), animated: false)
     }
 }
 
