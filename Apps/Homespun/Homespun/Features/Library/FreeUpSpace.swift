@@ -41,18 +41,12 @@ final class FreeUpReview {
 /// compared side by side.
 struct FreeUpSpaceScreen: View {
     let controller: LibraryController
-    let scope: Set<String>?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var review = FreeUpReview()
-    @State private var pairs: [FreeUpPair] = []
-    @State private var detent: PresentationDetent
-
-    init(controller: LibraryController, scope: Set<String>?) {
-        self.controller = controller
-        self.scope = scope
-        _detent = State(initialValue: controller.settings.trialConfirmed ? .medium : .large)
-    }
+    @Bindable var session: FreeUpSession
+    private var scope: Set<String>? { session.scope }
+    private var review: FreeUpReview { session.review }
+    private var pairs: [FreeUpPair] { session.pairs }
+    private var wide: Bool { session.style == .wide }
+    private var busy: Bool { controller.isRemoving || session.working }
 
     private var originals: [String] {
         guard let scope else { return controller.ready.originals }
@@ -67,29 +61,30 @@ struct FreeUpSpaceScreen: View {
     var body: some View {
         // The native stack and its Back history survive both adaptive layouts.
         NavigationStack(path: Binding(get: { review.path }, set: { review.path = $0 })) {
-            FreeUpSpacePanel(controller: controller, scope: scope, pairs: pairs, selected: review.selected,
-                             close: { dismiss() }) { review.select($0) }
+            FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected,
+                             close: session.close) { review.select($0) }
                 .navigationTitle("Free Up Space")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { closeButton }
                 .navigationDestination(for: FreeUpPair.self) { pair in
-                    if sizeClass == .regular, reviewing, !pairs.isEmpty {
+                    if wide, reviewing, !pairs.isEmpty {
                         whole.navigationBarBackButtonHidden().toolbar { closeButton }
                     } else {
                         CompareView(model: AppModel.current, compactIdentifier: pair.compact, comparison: review.comparison)
                             .safeAreaBar(edge: .bottom) {
-                                KeepOriginalButton(controller: controller, pair: pair) { review.showingComparison = false }
+                                KeepOriginalButton(controller: controller, session: session, pair: pair) { review.showingComparison = false }
                                     .padding(.horizontal, 24).padding(.bottom, 8)
                             }
                             .toolbar { closeButton }
                     }
                 }
         }
-        .presentationDetents(controller.settings.trialConfirmed ? [.medium, .large] : [.large], selection: $detent)
-        .interactiveDismissDisabled(controller.isRemoving)
+        .accessibilityIdentifier(wide ? "remove.wide" : "remove.sheet")
+        .presentationDetents([.large])
+        .interactiveDismissDisabled(busy)
         .task(id: originals) { await loadPairs() }
-        .onChange(of: sizeClass, initial: true) { _, size in
-            if size == .regular, reviewing, review.selected != nil { review.showingComparison = true }
+        .onChange(of: wide, initial: true) { _, wide in
+            if wide, reviewing, review.selected != nil { review.showingComparison = true }
         }
         .onChange(of: reviewing) { _, reviewing in
             if !reviewing {
@@ -97,14 +92,12 @@ struct FreeUpSpaceScreen: View {
                 review.comparison.close()
             }
         }
-        .onChange(of: review.path) { _, path in if !path.isEmpty { detent = .large } }
-        .onDisappear { review.comparison.close() }
     }
 
     private var closeButton: some ToolbarContent {
         ToolbarItem(id: "remove.close", placement: .cancellationAction) {
-            if !controller.isRemoving {
-                Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("remove.close")
+            if !busy {
+                Button("Close", systemImage: "xmark", action: session.close).accessibilityIdentifier("remove.close")
             }
         }
     }
@@ -117,14 +110,14 @@ struct FreeUpSpaceScreen: View {
                 VStack(spacing: 0) {
                     comparison
                     Divider()
-                    FreeUpSpacePanel(controller: controller, scope: scope, pairs: pairs, selected: review.selected, brief: true,
-                                     close: { dismiss() }) { review.select($0) }
+                    FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, brief: true,
+                                     close: session.close) { review.select($0) }
                         .frame(height: min(300, proxy.size.height * 0.34))
                 }
             } else {
                 HStack(spacing: 0) {
-                    FreeUpSpacePanel(controller: controller, scope: scope, pairs: pairs, selected: review.selected, grid: true,
-                                     close: { dismiss() }) { review.select($0) }
+                    FreeUpSpacePanel(controller: controller, session: session, pairs: pairs, selected: review.selected, grid: true,
+                                     close: session.close) { review.select($0) }
                         .frame(width: min(400, max(320, proxy.size.width * 0.36)))
                     Divider()
                     comparison
@@ -140,7 +133,7 @@ struct FreeUpSpaceScreen: View {
             CompareView(model: AppModel.current, compactIdentifier: selected.compact, standalone: false, comparison: review.comparison)
                 .id(selected)
                 .safeAreaBar(edge: .bottom) {
-                    KeepOriginalButton(controller: controller, pair: selected) { advance(from: selected) }
+                    KeepOriginalButton(controller: controller, session: session, pair: selected) { advance(from: selected) }
                         .padding(.horizontal, 24).padding(.bottom, 8)
                 }
         } else {
@@ -165,9 +158,9 @@ struct FreeUpSpaceScreen: View {
         let found = wanted.compactMap { original in
             ledger[original].map { FreeUpPair(original: original, compact: $0.compactIdentifier) }
         }
-        pairs = found
+        session.pairs = found
         review.reconcile(found)
-        if sizeClass == .regular, reviewing, review.selected != nil { review.showingComparison = true }
+        if wide, reviewing, review.selected != nil { review.showingComparison = true }
     }
 }
 
@@ -175,24 +168,24 @@ struct FreeUpSpaceScreen: View {
 /// kept full size, out of Free Up Space and automatic mode until Make Compact Copy.
 struct KeepOriginalButton: View {
     let controller: LibraryController
+    let session: FreeUpSession
     let pair: FreeUpPair
     var kept: () -> Void
-    @State private var working = false
 
     var body: some View {
         VStack(spacing: 6) {
             Button {
+                session.working = true
                 Task {
-                    working = true
+                    defer { session.working = false }
                     let done = await controller.keepOriginals([pair.original])
-                    working = false
                     if done { kept() }
                 }
             } label: {
-                BusyLabel(title: "Keep Original", busy: working).frame(maxWidth: .infinity)
+                BusyLabel(title: "Keep Original", busy: session.working).frame(maxWidth: .infinity)
             }
             .buttonStyle(.glass)
-            .disabled(working || controller.isRemoving)
+            .disabled(session.working || controller.isRemoving)
             .accessibilityHint(controller.settings.isDemo
                                ? "Keeps this original full size and deletes its compact copy from the demo. You're asked first."
                                : "Keeps this original on this iPhone full size and deletes its compact copy. iOS asks first.")
@@ -209,8 +202,8 @@ struct KeepOriginalButton: View {
 /// The review, the check, and the result: the sheet's page, or the open Duo's column.
 struct FreeUpSpacePanel: View {
     let controller: LibraryController
-    /// Only these originals (from a selection or a finished backup), or everything ready.
-    let scope: Set<String>?
+    @Bindable var session: FreeUpSession
+    private var scope: Set<String>? { session.scope }
     /// Each original's compact copy, to compare (and keep originals) before freeing up.
     var pairs: [FreeUpPair] = []
     /// The item compared beside the panel (the open Duo).
@@ -222,7 +215,6 @@ struct FreeUpSpacePanel: View {
     var brief = false
     var close: () -> Void
     var compare: (FreeUpPair) -> Void = { _ in }
-    @State private var somethingWrong = false
 
     private var settings: AppSettings { controller.settings }
     private var trial: Bool { !settings.trialConfirmed }
@@ -256,6 +248,7 @@ struct FreeUpSpacePanel: View {
                         case .checking(let message): checking(message)
                         case .done(let report): result(report)
                         }
+                        .scrollPosition($session.reviewPosition)
                     }
                     .padding(brief ? 16 : 24)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,7 +285,7 @@ struct FreeUpSpacePanel: View {
 
     /// The review as one column with the compact copies as a grid in it (beside the comparison).
     private var column: some View {
-        FreeUpColumn(pairs: pairs, selected: selected, library: controller.library, compare: compare) {
+        FreeUpColumn(pairs: pairs, selected: selected, library: controller.library, session: session, compare: compare) {
             VStack(alignment: .leading, spacing: 20) { summary }
                 .frame(maxWidth: .infinity, alignment: .leading)
         } title: {
@@ -326,13 +319,14 @@ struct FreeUpSpacePanel: View {
             promise("trash", demo ? "Then Homespun asks you, as iOS would. In the demo, nothing is deleted."
                     : "Then iOS asks you. Removed originals stay in Recently Deleted for 30 days.")
             promise("icloud", "With iCloud Photos, they're also removed from iCloud and your other devices. Compact copies stay.")
-            if somethingWrong {
+            if session.somethingWrong {
                 InlineNotice(tone: .info, title: "Nothing has been removed",
                              message: "Keep the originals on this iPhone for now. Server › Report a Problem tells us "
                                 + "what looked wrong.")
+                    .accessibilityIdentifier("remove.wrongNotice")
             }
         } else {
-            DisclosureGroup("How it works") {
+            DisclosureGroup("How it works", isExpanded: $session.howItWorks) {
                 VStack(alignment: .leading, spacing: 12) {
                     promise("checkmark.shield", "Each original on this iPhone must match \(controller.serverName)'s copy exactly.")
                     promise("trash", "Removed originals stay in Recently Deleted for 30 days.")
@@ -443,13 +437,17 @@ struct FreeUpSpacePanel: View {
                     Button {
                         // Looked at (or not) before anything is removed: the answer is this tap.
                         if trial { settings.trialConfirmed = true }
-                        Task { await controller.freeUp(only: approved) }
+                        session.working = true
+                        Task {
+                            defer { session.working = false }
+                            await controller.freeUp(only: approved)
+                        }
                     } label: {
                         Text((trial ? "They Look Right · " : "") + "Free Up \(approvedCount) Original\(approvedCount == 1 ? "" : "s")")
                             .frame(maxWidth: .infinity)
                     }
                     .primaryAction()
-                    .disabled(controller.job.isRunning)
+                    .disabled(controller.job.isRunning || session.working)
                     .accessibilityIdentifier("remove.confirm")
                     .accessibilityHint(controller.job.hasPendingWork
                         ? "Review now. Confirm after local backup work stops, or pause backups in Activity." : "")
@@ -458,7 +456,7 @@ struct FreeUpSpacePanel: View {
                             .font(.caption).foregroundStyle(Theme.secondaryLabel)
                     }
                     if trial {
-                        Button("Something Looks Wrong") { withAnimation { somethingWrong = true } }
+                        Button("Something Looks Wrong") { withAnimation { session.somethingWrong = true } }
                             .accessibilityIdentifier("remove.wrong")
                     }
                     Button("Not Now", action: close).accessibilityIdentifier("remove.notNow")

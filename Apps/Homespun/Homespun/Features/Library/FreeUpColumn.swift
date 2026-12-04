@@ -11,6 +11,7 @@ struct FreeUpColumn<Head: View, Title: View, Tail: View>: UIViewRepresentable {
     let pairs: [FreeUpPair]
     let selected: FreeUpPair?
     let library: LibraryModel
+    let session: FreeUpSession
     var compare: (FreeUpPair) -> Void
     @ViewBuilder var head: Head
     @ViewBuilder var title: Title
@@ -19,12 +20,16 @@ struct FreeUpColumn<Head: View, Title: View, Tail: View>: UIViewRepresentable {
     func makeCoordinator() -> FreeUpColumnSource { FreeUpColumnSource() }
 
     func makeUIView(context: Context) -> UICollectionView {
+        let offset = session.columnOffset
         let view = UICollectionView(frame: .zero, collectionViewLayout: FreeUpColumnLayout.make())
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.accessibilityIdentifier = "remove.review"
         context.coordinator.attach(to: view, library: library, scale: context.environment.displayScale)
+        context.coordinator.session = session
         update(view, context.coordinator)
+        view.layoutIfNeeded()
+        view.setContentOffset(offset, animated: false)
         return view
     }
 
@@ -78,6 +83,7 @@ final class FreeUpColumnSource: NSObject, UICollectionViewDataSource, UICollecti
     }
 
     let grid = ThumbnailCollection()
+    weak var session: FreeUpSession?
     var parts: [Part: any UIContentConfiguration] = [:]
     private weak var view: UICollectionView?
     private static let hosted = "hosted"
@@ -107,6 +113,10 @@ final class FreeUpColumnSource: NSObject, UICollectionViewDataSource, UICollecti
     }
 
     // MARK: Data source and delegate
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        session?.columnOffset = scrollView.contentOffset
+    }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { Part.allCases.count }
 
