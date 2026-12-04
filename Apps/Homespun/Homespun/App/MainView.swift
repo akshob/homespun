@@ -279,6 +279,7 @@ struct FreeUpPresentation: ViewModifier {
     @Binding var request: FreeUpRequest?
     var onDismiss: () -> Void = {}
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var adaptation: Task<Void, Never>?
     #if DEBUG
     @State private var dismissals = 0
     #endif
@@ -291,17 +292,20 @@ struct FreeUpPresentation: ViewModifier {
             .sheet(item: presentation(.compact), onDismiss: dismissed) {
                 FreeUpSpaceScreen(controller: model.library, session: $0.session)
             }
-            .task(id: sizeClass) {
-                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                withoutAnimation { request?.session.adapt(wide: sizeClass == .regular, removing: model.library.isRemoving) }
-            }
+            .onChange(of: sizeClass) { _, _ in adapt() }
+            .onChange(of: request?.id) { _, _ in adapt() }
             .onChange(of: request?.session.blocksSwap) { _, _ in resume() }
             .onChange(of: model.library.isRemoving) { _, _ in resume() }
             #if DEBUG
             .overlay(alignment: .topLeading) {
                 if ProcessInfo.processInfo.arguments.contains("-probeFreeUp") {
                     Text("\(dismissals)").font(.caption2)
-                        .accessibilityIdentifier("remove.dismissals").allowsHitTesting(false)
+                        .accessibilityIdentifier("remove.dismissals")
+                        .accessibilityValue("size=\(sizeClass == .regular ? "wide" : "compact"), "
+                            + "style=\(String(describing: request?.session.style)), "
+                            + "desired=\(String(describing: request?.session.desiredStyle)), "
+                            + "blocked=\(request?.session.blocksSwap == true), swapping=\(request?.session.swapping == true)")
+                        .allowsHitTesting(false)
                 }
             }
             #endif
@@ -319,6 +323,17 @@ struct FreeUpPresentation: ViewModifier {
 
     private func resume() {
         withoutAnimation { request?.session.resume(removing: model.library.isRemoving) }
+    }
+
+    private func adapt() {
+        adaptation?.cancel()
+        guard let session = request?.session else { return }
+        let wide = sizeClass == .regular
+        // A full-height presentation can suspend the presenter's view-bound .task.
+        adaptation = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            withoutAnimation { session.adapt(wide: wide, removing: model.library.isRemoving) }
+        }
     }
 
     private func withoutAnimation(_ action: () -> Void) {

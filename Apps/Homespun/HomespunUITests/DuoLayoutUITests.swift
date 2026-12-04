@@ -339,7 +339,8 @@ final class DuoLayoutUITests: XCTestCase {
 
         pose("landscape", file: poses)
         XCTAssertTrue(app.wait(wide: true))
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 15), "unfolding left the sheet up")
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 15),
+                      "unfolding left the sheet up: \(app.staticTexts["remove.dismissals"].firstMatch.value ?? "")")
         XCTAssertTrue(app.identified("remove.wide").waitForExistence(timeout: 15), "unfolding didn't open the wide presentation")
         let original = app.descendants(matching: .any)["compare.image.original"]
         XCTAssertTrue(original.waitForExistence(timeout: 15))
