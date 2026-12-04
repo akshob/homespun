@@ -381,11 +381,10 @@ or remove a newer request. Each host pose has a 120-second deadline; the UI test
 and waits for the previous claim to clear before submitting another. Abandoned requests are cancelled
 and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
 120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
-display/angle reads retry once. Hinge changes skip an already-correct angle/screen, otherwise sweep
-and verify up to three times, with at least four polls or eight seconds per attempt. No instant jumps.
-An unreadable angle is inferred only from an active panel; without either reading, no hinge change
-is sent rather than guessing a starting angle that could jump the hinge.
-Every retry rechecks the angle and panel, so a late successful handoff is not swept again.
+display/angle reads retry once. Hinge changes skip an already-correct angle/screen. Otherwise,
+bounded sweeps check the measured angle at each waypoint and correct a repeated small shortfall
+without waiting out the poll window. The active display is verified at the destination, not at
+each waypoint. An unreadable starting angle stops the sweep instead of guessing.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
 Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
 An explicit simulator UUID is checked against its local `device.plist` (UUID, Duo type and booted
