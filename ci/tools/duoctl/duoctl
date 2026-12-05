@@ -7,6 +7,7 @@ simulator runtime (iOS 27.1 or later) and a booted iPhone Duo simulator.
 """
 
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -141,8 +142,9 @@ def resolve_udid(requested):
 # ---------------------------------------------------------------- in-simulator helper
 
 
+@cache
 def helper_path():
-    developer_dir = run(["xcode-select", "-p"]).stdout.strip()
+    developer_dir = os.environ.get("DEVELOPER_DIR") or run(["xcode-select", "-p"]).stdout.strip()
     key = hashlib.sha256(HELPER_SOURCE.read_bytes() + developer_dir.encode()).hexdigest()[:12]
     binary = CACHE_DIR / f"duoctl-helper-{key}"
     if binary.exists():
@@ -206,6 +208,14 @@ def hinge_angle(udid):
         return None
 
 
+def sweep_readback(udid, current, target, duration):
+    measured = helper(udid, "hinge-sweep-read", current, target, duration).strip()
+    try:
+        return float(measured)
+    except ValueError:
+        return hinge_angle(udid)
+
+
 def state(udid):
     display = active_display(udid)
     width, height = ui_size(display)
@@ -242,9 +252,10 @@ def unknown_hinge(mark):
             Path(path).unlink(missing_ok=True)
 
 
-def sweep_hinge(udid, degrees, duration):
+def sweep_hinge(udid, degrees, duration, *, current=None):
     global CALL_LATENCY
-    current = hinge_angle(udid)
+    if current is None:
+        current = hinge_angle(udid)
     if current is None:
         raise DuoStuck("cannot read the hinge angle safely; re-seat required")
     points = [point for point in HINGE_STEPS if min(current, degrees) < point < max(current, degrees)]
@@ -260,25 +271,31 @@ def sweep_hinge(udid, degrees, duration):
                 time.sleep(min(5, CALL_LATENCY))
             CALL_LATENCY = 0
             unknown_hinge(True)
-            helper(udid, "hinge-sweep", current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
+            current = sweep_readback(udid, current, point, max(2 if slow else MIN_SWEEP_SECONDS, segment))
             # CoreMotion can lag the HID helper's return; do not advance from a stale angle.
             deadline = time.monotonic() + min(20, SCREEN_SWITCH_TIMEOUT + CALL_LATENCY * 2)
             reached = False
+            residual = None
             while True:
                 check_request()
-                current = hinge_angle(udid)
-                display = find_active_display(udid)
-                print(f"duoctl: hinge readback {current}, screen="
-                      f"{'none' if display is None else 'cover' if display.get('primary') else 'inner'}", file=sys.stderr)
+                print(f"duoctl: hinge readback {current}° toward {point:g}°", file=sys.stderr)
                 if current is not None and abs(current - point) <= 2:
                     reached = True
                     break
+                # Correct a repeated near-target reading rather than waiting out the poll window.
+                if correction == 0 and current is not None and abs(current - point) <= 5:
+                    if residual is not None and abs(current - residual) <= 0.5:
+                        break
+                    residual = current
+                else:
+                    residual = None
                 event("readback-retry")
                 if time.monotonic() >= deadline:
                     if correction == 0 and current is not None and abs(current - point) <= 5:
                         break
                     raise DuoStuck(f"hinge did not reach {point:g}°; re-seat required")
                 time.sleep(SETTLE_SECONDS)
+                current = hinge_angle(udid)
             if reached:
                 break
             event("hinge-retry")
@@ -303,13 +320,14 @@ def set_hinge(udid, degrees, duration=0):
     if unknown and Path(unknown).exists():
         raise DuoStuck("hinge position is unknown after an interrupted sweep; re-seat required")
     current = hinge_angle(udid)
-    display = find_active_display(udid)
     expected = expected_screen(degrees)
-    if current is not None and abs(current - degrees) <= 1 and display is not None and (
-            expected is None or ("cover" if display.get("primary") else "inner") == expected):
-        return
+    if current is not None and abs(current - degrees) <= 1:
+        display = find_active_display(udid)
+        if display is not None and (expected is None or
+                ("cover" if display.get("primary") else "inner") == expected):
+            return
     try:
-        sweep_hinge(udid, degrees, duration)
+        sweep_hinge(udid, degrees, duration, current=current)
         wait_for_screen(udid, degrees)
     except DuoError as error:
         raise DuoStuck(str(error)) from error

@@ -332,15 +332,18 @@ struct CompareView: View {
     var standalone = true
     @State private var compare = CompareModel()
     private let ownsComparison: Bool
+    private let prefersHorizontalPair: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     static let stage = "compare.stage"
 
-    init(model: AppModel, compactIdentifier: String, standalone: Bool = true, comparison: CompareModel? = nil) {
+    init(model: AppModel, compactIdentifier: String, standalone: Bool = true, comparison: CompareModel? = nil,
+         prefersHorizontalPair: Bool = false) {
         self.model = model
         self.compactIdentifier = compactIdentifier
         self.standalone = standalone
         ownsComparison = comparison == nil
+        self.prefersHorizontalPair = prefersHorizontalPair
         _compare = State(initialValue: comparison ?? CompareModel())
     }
 
@@ -417,7 +420,7 @@ struct CompareView: View {
                     SideBySide(media: .videos(original: compare.originalPlayer, compact: compare.compactPlayer,
                                               size: compare.videoSize),
                                originalLabel: originalPill, compactLabel: "Compact copy · in Photos", link: compare.zoom,
-                               itemLabel: itemLabel)
+                               itemLabel: itemLabel, prefersHorizontal: prefersHorizontalPair)
                 } else if compare.isVideo {
                     let player = shown == .original ? compare.originalPlayer : compare.compactPlayer
                     if let player {
@@ -427,7 +430,8 @@ struct CompareView: View {
                     }
                 } else if shown == .sideBySide {
                     SideBySide(media: .photos(original: compare.original, compact: compare.compact), originalLabel: originalPill,
-                               compactLabel: "Compact copy · in Photos", link: compare.zoom, itemLabel: itemLabel)
+                               compactLabel: "Compact copy · in Photos", link: compare.zoom, itemLabel: itemLabel,
+                               prefersHorizontal: prefersHorizontalPair)
                 } else {
                     CompareCanvas(original: compare.original, compact: compare.compact, mode: shown, split: compare.split,
                                   link: compare.zoom, label: imageLabel, onZoom: { compare.zoomed = $0 }) { compare.holding = $0 }
@@ -634,10 +638,12 @@ struct SideBySide: View {
     var compactLabel: String
     let link: ZoomLink
     var itemLabel = ""
+    var prefersHorizontal = false
 
     var body: some View {
         GeometryReader { proxy in
-            let panes = Self.panes(size: proxy.size, fold: Self.fold(proxy), photo: media.size)
+            let panes = Self.panes(size: proxy.size, fold: Self.fold(proxy), photo: media.size,
+                                   prefersHorizontal: prefersHorizontal)
             ZStack(alignment: .topLeading) {
                 pane(first: true, label: originalLabel, id: "compare.original", image: "compare.image.original")
                     .frame(width: panes.first.width, height: panes.first.height)
@@ -684,9 +690,9 @@ struct SideBySide: View {
     }
 
     /// Two halves: at the fold when it crosses the stage the long way and leaves room on both sides;
-    /// otherwise left and right or top and bottom, whichever fits the photo larger (without a photo
-    /// yet: left and right when the stage is wide).
-    static func panes(size: CGSize, fold: CGRect?, photo: CGSize? = nil, gap: CGFloat = 2) -> (first: CGRect, second: CGRect) {
+    /// otherwise honor the caller's axis preference or fit the photo as large as possible.
+    static func panes(size: CGSize, fold: CGRect?, photo: CGSize? = nil, gap: CGFloat = 2,
+                      prefersHorizontal: Bool = false) -> (first: CGRect, second: CGRect) {
         var wide = size.width >= size.height
         if let photo, photo.width > 0, photo.height > 0 {
             func shown(_ pane: CGSize) -> CGFloat {
@@ -707,7 +713,7 @@ struct SideBySide: View {
                         CGRect(x: 0, y: fold.maxY, width: size.width, height: size.height - fold.maxY))
             }
         }
-        if wide {
+        if prefersHorizontal || wide {
             let width = (size.width - gap) / 2
             return (CGRect(x: 0, y: 0, width: width, height: size.height),
                     CGRect(x: width + gap, y: 0, width: width, height: size.height))

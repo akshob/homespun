@@ -87,17 +87,21 @@ class DisplayTransitionTests(unittest.TestCase):
         self.clock += seconds
 
     def helper(self, _, command, current, target, duration):
+        self.assertEqual(command, "hinge-sweep-read")
         self.calls.append(("sweep", current, target, duration))
         self.angle = target
+        return str(self.angle)
 
     def displays(self, _):
         self.calls.append(("read", self.angle))
         return [{"active": True, "primary": self.angle < 120}]
 
-    def test_handover_is_segmented_with_readback_after_every_step(self):
-        duoctl.set_hinge("synthetic", 180)
+    def test_handover_checks_each_angle_but_only_queries_the_display_at_the_end(self):
+        with patch.object(duoctl, "hinge_angle", side_effect=lambda _: self.angle) as read_angle:
+            duoctl.set_hinge("synthetic", 180)
         self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [25, 60, 120, 155, 180])
-        self.assertEqual([call[0] for call in self.calls], ["read"] + ["sweep", "read"] * 5 + ["read"])
+        self.assertEqual(read_angle.call_count, 1)
+        self.assertEqual([call[0] for call in self.calls], ["sweep"] * 5 + ["read"])
         self.assertTrue(all(call[3] >= 0.3 for call in self.calls if call[0] == "sweep"))
 
     def test_closing_uses_reverse_segments(self):
@@ -106,13 +110,12 @@ class DisplayTransitionTests(unittest.TestCase):
         self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [155, 120, 60, 25, 0])
 
     def test_delayed_coremotion_readback_is_polled_before_the_next_segment(self):
-        stale = []
         original = self.helper
         def delayed_helper(*args):
-            stale.append(self.angle)
+            stale = self.angle
             original(*args)
+            return str(stale)
         with patch.object(duoctl, "helper", side_effect=delayed_helper), \
-             patch.object(duoctl, "hinge_angle", side_effect=lambda _: stale.pop(0) if stale else self.angle), \
              patch.object(duoctl, "event") as event:
             duoctl.set_hinge("synthetic", 180)
         self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [25, 60, 120, 155, 180])
@@ -120,13 +123,24 @@ class DisplayTransitionTests(unittest.TestCase):
         event.assert_called_with("readback-retry")
         self.assertAlmostEqual(self.clock, 5 * duoctl.SETTLE_SECONDS)
 
+    def test_missing_combined_readback_uses_a_bounded_angle_read_without_resweeping(self):
+        original = self.helper
+        def sweep_without_read(*args):
+            original(*args)
+            return ""
+        with patch.object(duoctl, "helper", side_effect=sweep_without_read), \
+             patch.object(duoctl, "hinge_angle", side_effect=lambda _: self.angle) as read_angle:
+            duoctl.set_hinge("synthetic", 180)
+        self.assertEqual(read_angle.call_count, 6)
+        self.assertEqual([call[2] for call in self.calls if call[0] == "sweep"], [25, 60, 120, 155, 180])
+
     def test_transiently_inactive_display_is_polled(self):
         with patch.object(duoctl, "displays", side_effect=lambda _: [] if self.clock < 1 else [
                 {"active": True, "primary": False}]):
             duoctl.set_hinge("synthetic", 180)
         self.assertGreaterEqual(self.clock, 1)
 
-    def test_short_segment_residual_is_corrected_before_advancing(self):
+    def test_stable_short_segment_residual_is_corrected_without_waiting_out_the_poll_window(self):
         self.angle = 180
         original = self.helper
         shortened = False
@@ -137,6 +151,7 @@ class DisplayTransitionTests(unittest.TestCase):
             if self.angle == 60 and not shortened:
                 self.angle = 62.8
                 shortened = True
+            return str(self.angle)
 
         with patch.object(duoctl, "helper", side_effect=short_segment), \
              patch.object(duoctl, "event") as event:
@@ -145,6 +160,7 @@ class DisplayTransitionTests(unittest.TestCase):
         self.assertEqual([call[2] for call in sweeps], [155, 120, 60, 60, 25, 0])
         self.assertEqual(sweeps[3][1], 62.8)
         self.assertEqual(sum(call.args == ("hinge-retry",) for call in event.call_args_list), 1)
+        self.assertAlmostEqual(self.clock, duoctl.SETTLE_SECONDS)
 
     def test_failed_residual_correction_remains_bounded_and_stuck(self):
         self.angle = 180
@@ -154,6 +170,7 @@ class DisplayTransitionTests(unittest.TestCase):
             original(*args)
             if self.angle == 60:
                 self.angle = 62.8
+            return str(self.angle)
 
         with patch.object(duoctl, "helper", side_effect=short_segment):
             with self.assertRaisesRegex(duoctl.DuoStuck, "hinge did not reach 60"):
@@ -186,8 +203,9 @@ class DisplayTransitionTests(unittest.TestCase):
         duoctl.CALL_LATENCY = 4
         original = self.helper
         def slow_helper(*args):
-            original(*args)
+            readback = original(*args)
             duoctl.CALL_LATENCY = 4
+            return readback
         with patch.object(duoctl, "event") as event:
             with patch.object(duoctl, "helper", side_effect=slow_helper):
                 duoctl.set_hinge("synthetic", 180)
@@ -198,8 +216,9 @@ class DisplayTransitionTests(unittest.TestCase):
     def test_fast_readback_does_not_hide_a_slow_sweep(self):
         original = self.helper
         def one_slow_helper(*args):
-            original(*args)
+            readback = original(*args)
             duoctl.CALL_LATENCY = 4 if self.angle == 25 else 0
+            return readback
         with patch.object(duoctl, "helper", side_effect=one_slow_helper), patch.object(duoctl, "event") as event:
             duoctl.set_hinge("synthetic", 180)
         sweeps = [call for call in self.calls if call[0] == "sweep"]

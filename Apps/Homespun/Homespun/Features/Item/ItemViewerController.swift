@@ -129,7 +129,7 @@ struct ItemViewerScreen: View {
     var body: some View {
         NavigationStack {
             ItemViewer(model: model, state: state) {
-                freeUp = FreeUpRequest(scope: $0, wide: sizeClass == .regular)
+                freeUp = FreeUpRequest(scope: $0)
             }
         }
         .inspector(isPresented: showsDetails(regular: true)) {

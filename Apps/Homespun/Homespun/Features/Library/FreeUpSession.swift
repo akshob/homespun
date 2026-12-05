@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 import SwiftUI
 
-/// One review, even when folding replaces its sheet with a full-screen presentation.
+/// The review lifetime is independent of the window's layout.
 @MainActor @Observable
 final class FreeUpSession: Identifiable {
-    enum Style { case compact, wide }
+    enum Layout: Equatable {
+        case review, comparison(FreeUpPair), wide(FreeUpPair)
+
+        var pair: FreeUpPair? {
+            switch self {
+            case .review: nil
+            case .comparison(let pair), .wide(let pair): pair
+            }
+        }
+
+        var isWide: Bool {
+            if case .wide = self { return true }
+            return false
+        }
+
+        var showsBack: Bool {
+            if case .comparison = self { return true }
+            return false
+        }
+    }
 
     let id = UUID()
     let scope: Set<String>?
@@ -13,71 +32,50 @@ final class FreeUpSession: Identifiable {
     var somethingWrong = false
     var howItWorks = false
     var working = false
-    var comparisonPresented = false
     var reviewPosition = ScrollPosition()
     @ObservationIgnored var reviewOffset: CGFloat = 0
     @ObservationIgnored var columnOffset = CGPoint.zero
-    private(set) var style: Style
-    private(set) var desiredStyle: Style
-    private(set) var isPresented = true
-    private(set) var swapping = false
     private(set) var closing = false
     private(set) var finished = false
 
-    init(scope: Set<String>?, wide: Bool) {
+    init(scope: Set<String>?) {
         self.scope = scope
-        style = wide ? .wide : .compact
-        desiredStyle = wide ? .wide : .compact
     }
 
-    var blocksSwap: Bool {
-        working || comparisonPresented || (style == .compact && review.showingComparison)
-    }
+    var isPresented: Bool { !closing && !finished }
 
-    private var acceptsInput: Bool { isPresented && !swapping && !closing && !finished }
+    func layout(regular: Bool, reviewing: Bool) -> Layout {
+        guard reviewing, !pairs.isEmpty, let selected = review.selected else { return .review }
+        if regular { return .wide(selected) }
+        return review.showingComparison ? .comparison(selected) : .review
+    }
 
     func select(_ pair: FreeUpPair, comparing: Bool) {
-        guard acceptsInput, !working else { return }
+        guard isPresented, !working else { return }
         review.selected = pair
         if comparing { review.showingComparison = true }
     }
 
     func beginWork() -> Bool {
-        guard acceptsInput, !working else { return false }
+        guard isPresented, !working else { return false }
         working = true
         return true
     }
 
-    func adapt(wide: Bool, removing: Bool) {
-        desiredStyle = wide ? .wide : .compact
-        resume(removing: removing)
-    }
-
-    func resume(removing: Bool) {
-        guard isPresented, !closing, !finished, style != desiredStyle, !removing, !blocksSwap else { return }
-        swapping = true
-        isPresented = false
+    func backFromComparison() {
+        guard isPresented, !working else { return }
+        review.showingComparison = false
     }
 
     func close() {
-        guard !finished, !working else { return }
+        guard isPresented, !working else { return }
         closing = true
-        swapping = false
-        isPresented = false
     }
 
-    /// Only a real close completes the request; an adaptive dismissal reuses the whole session.
     @discardableResult
     func presentationDismissed() -> Bool {
         guard !finished else { return false }
-        if swapping, !closing {
-            style = desiredStyle
-            swapping = false
-            isPresented = true
-            return false
-        }
         finished = true
-        isPresented = false
         review.comparison.close()
         return true
     }

@@ -63,3 +63,12 @@ import Testing
     let folded = SideBySide.panes(size: CGSize(width: 669, height: 860), fold: crease, photo: CGSize(width: 1668, height: 2500))
     #expect(folded.first.maxY == 180 && folded.second.minY == 220)
 }
+
+@Test func freeUpShowsWideMediaLeftAndRightExceptAtAnActiveCrease() {
+    let stage = CGSize(width: 669, height: 410), landscape = CGSize(width: 1920, height: 1080)
+    let pair = SideBySide.panes(size: stage, fold: nil, photo: landscape, prefersHorizontal: true)
+    #expect(pair.first.maxX <= pair.second.minX && pair.first.height == stage.height)
+    let crease = CGRect(x: 0, y: 180, width: 669, height: 40)
+    let folded = SideBySide.panes(size: stage, fold: crease, photo: landscape, prefersHorizontal: true)
+    #expect(folded.first.maxY == 180 && folded.second.minY == 220)
+}
