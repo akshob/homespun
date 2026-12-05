@@ -89,7 +89,7 @@ struct FreeUpSpaceScreen: View {
         let stacked = wide && size.height > size.width
         let beside = wide && !stacked
         let line: CGFloat = 0.5
-        let reviewWidth = beside ? min(size.width, 400, max(320, size.width * 0.36)) : size.width
+        let reviewWidth = beside ? min(size.width, 320, max(280, size.width * 0.30)) : size.width
         let reviewHeight = stacked ? min(300, size.height * 0.34) : size.height
         let compareWidth = beside ? max(0, size.width - reviewWidth - line) : size.width
         let compareHeight = stacked ? max(0, size.height - reviewHeight - line) : size.height
