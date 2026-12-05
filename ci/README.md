@@ -382,9 +382,10 @@ and waits for the previous claim to clear before submitting another. Abandoned r
 and skipped, and late results are discarded. Every `duoctl` subprocess is bounded (30 seconds,
 120 for helper compilation/signing, always capped by the request's remaining budget); idempotent
 display/angle reads retry once. Hinge changes skip an already-correct angle/screen. Otherwise,
-bounded sweeps check the measured angle at each waypoint and correct a repeated small shortfall
-without waiting out the poll window. The active display is verified at the destination, not at
-each waypoint. An unreadable starting angle stops the sweep instead of guessing.
+each bounded sweep reports the measured angle in the same helper process. Missing or stale
+readings fall back to bounded reads, and a repeated small shortfall is corrected without
+waiting out the poll window. The active display is verified at the destination, not at each
+waypoint. An unreadable starting angle stops the sweep instead of guessing.
 `--quiet` skips the extra state read after hinge/rotation; commands taking over five seconds are logged.
 Every pose-controlled Duo lane warms the helper and CoreDevice with `duoctl state` before tests.
 An explicit simulator UUID is checked against its local `device.plist` (UUID, Duo type and booted

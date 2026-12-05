@@ -4,6 +4,7 @@
 //
 //   duoctl-helper hinge <degrees>                     0 = closed, 180 = flat
 //   duoctl-helper hinge-sweep <from> <to> <seconds>   animate the hinge between two angles
+//   duoctl-helper hinge-sweep-read <from> <to> <seconds>   sweep and read CoreMotion in one process
 //   duoctl-helper orientation <value>                 portrait | pud | landscape-left | landscape-right | faceup | facedown
 //   duoctl-helper tap <displayUUID> <nx> <ny> [hold-seconds]
 //   duoctl-helper swipe <displayUUID> <nx1> <ny1> <nx2> <ny2> [seconds]
@@ -311,6 +312,7 @@ static int usage(void) {
             "usage: duoctl-helper hinge <degrees>\n"
             "       duoctl-helper hinge-angle\n"
             "       duoctl-helper hinge-sweep <from> <to> <seconds>\n"
+            "       duoctl-helper hinge-sweep-read <from> <to> <seconds>\n"
             "       duoctl-helper orientation <portrait|pud|landscape-left|landscape-right|faceup|facedown>\n"
             "       duoctl-helper tap <displayUUID> <nx> <ny> [hold-seconds]\n"
             "       duoctl-helper swipe <displayUUID> <nx1> <ny1> <nx2> <ny2> [seconds]\n"
@@ -330,9 +332,13 @@ int main(int argc, char **argv) {
         if ([command isEqualToString:@"hinge-angle"] && argc == 2) {
             return printHingeAngle();
         }
-        if ([command isEqualToString:@"hinge-sweep"] && argc == 5) {
+        BOOL readSweep = [command isEqualToString:@"hinge-sweep-read"];
+        if ((readSweep || [command isEqualToString:@"hinge-sweep"]) && argc == 5) {
             double from = fmin(fmax(atof(argv[2]), 0), 180), to = fmin(fmax(atof(argv[3]), 0), 180);
-            return sweepHinge(from, to, fmax(atof(argv[4]), 0));
+            int result = sweepHinge(from, to, fmax(atof(argv[4]), 0));
+            // If CoreMotion is late, empty stdout lets the caller retry the read, not the sweep.
+            if (result == 0 && readSweep) printHingeAngle();
+            return result;
         }
         if ([command isEqualToString:@"orientation"] && argc == 3) {
             NSSet *valid = [NSSet setWithArray:@[ @"portrait", @"pud", @"landscape-left", @"landscape-right",
