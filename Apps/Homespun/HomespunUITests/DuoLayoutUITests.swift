@@ -162,26 +162,28 @@ final class DuoLayoutUITests: XCTestCase {
         app.pair(address: address, code: code)
         app.choose("grid.filter", "Videos")
         let videos = NSPredicate(format: "label BEGINSWITH 'Video'")
+        let video = app.gridItems("Ready to free up").matching(videos).firstMatch
         // A retry finds the video the first attempt compacted (the test server keeps it).
-        if !app.gridItems("Ready to free up").matching(videos).firstMatch.waitForExistence(timeout: 10) {
+        if !video.waitForExistence(timeout: 10) {
             XCTAssertEqual(app.compactNewest(1, matching: videos), 1)
         }
 
         for name in ["landscape", "portrait"] {
             pose(name, file: poses)
             XCTAssertTrue(app.wait(wide: name == "landscape"), "didn't turn \(name)")
-            let offer = app.buttons["accessory.action"]
-            XCTAssertTrue(offer.waitForExistence(timeout: 10), "no Free Up offer")
-            offer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let play = app.buttons["compare.play"]
-            if !play.waitForExistence(timeout: 5) {
-                for thumbnail in app.buttons.matching(identifier: "remove.compare").allElementsBoundByIndex {
-                    thumbnail.tap()
-                    if play.waitForExistence(timeout: 3) { break }
-                }
-            }
+            // The global offer can be scoped to a previous backup. Open the review for this video.
+            XCTAssertTrue(video.waitForExistence(timeout: 20), "no video ready to free up")
+            video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.identified("item.play").waitForExistence(timeout: 10), "the video didn't open")
+            let action = app.identified("item.action")
+            XCTAssertTrue(action.waitForExistence(timeout: 10))
+            XCTAssertEqual(action.label, "Free Up Space")
+            action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
-            XCTAssertTrue(play.waitForExistence(timeout: 10), "no Side by Side for the video")
+            let play = app.buttons["compare.play"]
+            XCTAssertTrue(play.waitForExistence(timeout: 30), "\(name): no Side by Side controls for the ready video")
+            let confirm = app.buttons["remove.confirm"]
+            XCTAssertTrue(confirm.label.hasSuffix("Free Up 1 Original"), "review wasn't scoped to the video")
             let original = app.descendants(matching: .any)["compare.image.original"]
             let compact = app.descendants(matching: .any)["compare.image.compact"]
             XCTAssertTrue(app.descendants(matching: .any)["compare.original"].waitForExistence(timeout: 30))
@@ -221,12 +223,10 @@ final class DuoLayoutUITests: XCTestCase {
             }
             let close = app.buttons["remove.close"]
             close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            XCTAssertTrue(app.descendants(matching: .any)["grid"].waitForExistence(timeout: 10))
-            let video = app.gridItems().matching(NSPredicate(format: "label BEGINSWITH 'Video'")).firstMatch
-            XCTAssertTrue(video.waitForExistence(timeout: 10))
-            video.tap()
-            XCTAssertTrue(app.buttons["item.play"].waitForExistence(timeout: 10))
-            app.buttons["item.compare"].tap()
+            XCTAssertTrue(app.identified("remove.screen").waitForNonExistence(timeout: 10))
+            let compare = app.identified("item.compare")
+            XCTAssertTrue(compare.waitForExistence(timeout: 10))
+            compare.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             XCTAssertTrue(app.buttons["compare.play"].waitForExistence(timeout: 15), "the viewer's Compare isn't side by side")
             app.goBack()
             app.goBack()
