@@ -57,10 +57,18 @@
       a different key is not enough to move the pairing.</p>
 
     <h3>Update Homespun Server</h3>
-    <p>The app needs Homespun Server 0.2 or later for encrypted connections. Rebuild and run
-      <code>install-service</code> again, or pull and recreate the Docker container as in
-      <a href="/setup">Set up a server</a>. Update the app too: older builds cannot reach an HTTPS-only server.
-      Existing pairings upgrade securely without pairing again.</p>
+    <p>Homespun 1.1 needs Homespun Server 1.1 or later for new backups. Existing backups remain available
+      while you update; new selections wait rather than being lost. Keep the server's data and originals
+      folders, including <code>data/tls</code>, so its identity and pairings are preserved.</p>
+    <p>For a Mac or Linux source installation, update the checkout and rebuild:</p>
+    <pre><code>cd ~/homespun
+git fetch --tags origin
+git checkout v1.1.0
+swift build -c release --product homespun-server
+./.build/release/homespun-server install-service --data ~/Pictures/Homespun</code></pre>
+    <p>Use your existing data folder if it differs from <code>~/Pictures/Homespun</code>; do not start
+      with an empty folder. For Docker, run <code>docker compose pull &amp;&amp; docker compose up -d</code>
+      in the folder containing your existing settings. See <a href="/setup">Set up a server</a>.</p>
 
     <h3 id="proxy">Using a proxy or Tailscale</h3>
     <p>Use an HTTPS proxy with a publicly trusted certificate, and set <code>HOMESPUN_PUBLIC_URL</code> to its
@@ -76,7 +84,32 @@
       compact copy. When you free up space, you can also keep any original full size instead.</p>
 
     <h3>Does Homespun cost anything?</h3>
-    <p>Version 1.0.0 is free and has no in-app purchases. Choose photos and videos in the Library to back them up.</p>
+    <p>Backing up by hand, compact copies, Compare, Free Up Space, Restore Original, quality settings
+      and every safety check are free. Homespun 1.1 adds <strong>Homespun Premium</strong>, an optional
+      one-time purchase with Family Sharing, for Automatic Mode, OneDrive Cloud Copies, widgets and Apple Watch.
+      Version 1.0 remains the public App Store release while 1.1 is prepared.</p>
+    <p>Restore the purchase in <strong>Server › This iPhone › Premium › Restore Purchases</strong>.
+      Apple handles payment and refunds; request a refund at
+      <a href="https://reportaproblem.apple.com">reportaproblem.apple.com</a>.</p>
+
+    <h3>When does Automatic Mode run?</h3>
+    <p>In 1.1, Automatic Mode backs up new items when the app opens and during background opportunities
+      iOS allows, usually while the iPhone charges on home Wi-Fi. Keep Background App Refresh enabled.
+      It does not guarantee an overnight run, and it never removes originals automatically.
+      You still review the copies and approve Free Up Space through iOS.</p>
+    <p>Compact copies can be made right away or after items are a week to three months old.
+      Until then, verified originals stay safely on your server. Backups you start by hand make their
+      compact copies right away.</p>
+
+    <h3>What do widgets and Apple Watch show?</h3>
+    <p>In 1.1, the Home Screen, Lock Screen and Watch show the last status written by the iPhone app:
+      what is ready to free up, the last backup and the server. They do not contact your server or transfer
+      photos themselves. Open Homespun on the paired iPhone to refresh an old status.</p>
+
+    <h3>What are Cloud Copies?</h3>
+    <p>In 1.1, your server can copy verified originals into its own OneDrive app folder as an extra backup.
+      OneDrive sign-in and tokens stay on your server. A cloud copy never replaces the checked server
+      original required before freeing up space.</p>
 
     <h3>How small are the compact copies?</h3>
     <p>Photos fit within 2048 pixels on the long edge. Videos fit within 720p and use HEVC. Copies keep the date,
