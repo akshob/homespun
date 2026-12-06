@@ -930,7 +930,8 @@ crashes). Debug builds send only to an endpoint given with `-telemetryEndpoint <
 Everything goes to `services/telemetry`, a Cloudflare Worker (D1, R2, Email Routing for reports);
 see its README for the API, tests, deployment and queries. `PrivacyInfo.xcprivacy` declares the
 collected data. App Store Connect › App Privacy answers to match: Data Not Linked to You: Product
-Interaction, Device ID, Performance Data and Purchase History (Analytics); Data Linked to You: Email
+Interaction, Performance Data and Purchase History (Analytics), Device ID (Analytics and App Functionality);
+Data Linked to You: Email
 Address and Customer Support (App Functionality), Crash Data and Other Diagnostic Data (Analytics and
 App Functionality), because reports can include an email; no tracking. The in-app Privacy Policy links
 in Help and About, Share Analytics, setup, and Report a Problem lead to `https://homespun.photos/privacy`.
