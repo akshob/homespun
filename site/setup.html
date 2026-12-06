@@ -35,7 +35,7 @@
         <pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 brew install ffmpeg</code></pre></li>
       <li><strong>Download and build Homespun Server:</strong>
-        <pre><code>git clone https://github.com/akshob/homespun.git ~/homespun
+        <pre><code>git clone --branch v1.1.0 https://github.com/akshob/homespun.git ~/homespun
 cd ~/homespun &amp;&amp; swift build -c release --product homespun-server</code></pre></li>
       <li><strong>Choose where originals are kept, and start the server.</strong> This installs it as
         <code>~/.local/bin/homespun-server</code>, and it starts again whenever you log in:
@@ -57,7 +57,7 @@ cd ~/homespun &amp;&amp; swift build -c release --product homespun-server</code>
 tar zxf swiftly-$(uname -m).tar.gz &amp;&amp; ./swiftly init --quiet-shell-followup
 . ~/.local/share/swiftly/env.sh</code></pre></li>
       <li><strong>Download and build Homespun Server:</strong>
-        <pre><code>git clone https://github.com/akshob/homespun.git ~/homespun
+        <pre><code>git clone --branch v1.1.0 https://github.com/akshob/homespun.git ~/homespun
 cd ~/homespun &amp;&amp; swift build -c release --product homespun-server</code></pre></li>
       <li><strong>Choose where originals are kept, and start the server.</strong> It runs as a systemd user service and
         starts with the computer:
