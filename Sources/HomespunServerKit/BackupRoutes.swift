@@ -127,7 +127,7 @@ struct BackupRoutes: Sendable {
             try await catalog.configureBackupExternal(binding)
             return try json(BackupAPI.Capabilities(origin: try await catalog.backupOrigin(),
                 uploadProtocols: await immich.mode == .files ? [.foregroundOffset] : [],
-                recipe: .init(profile: configuration.profile, backend: backend, pipelineVersion: 2),
+                recipe: .init(profile: configuration.profile, backend: backend, pipelineVersion: 3),
                 externalVerification: binding == nil ? nil : .fullResourceScrub))
         }
         api.post("copies/resolve") { request, _ in
@@ -322,7 +322,8 @@ struct BackupRoutes: Sendable {
     }
 
     private func recipe(_ profile: CompressionProfile) throws -> BackupAPI.Recipe {
-        let recipe = BackupAPI.Recipe(profile: profile, backend: backend, pipelineVersion: 2)
+        // New requests must not reuse derivatives made before rotation-aware video sizing.
+        let recipe = BackupAPI.Recipe(profile: profile, backend: backend, pipelineVersion: 3)
         _ = try recipe.identifier()
         guard profile.photoMaxEdge <= configuration.profile.photoMaxEdge,
               profile.photoQuality <= configuration.profile.photoQuality,

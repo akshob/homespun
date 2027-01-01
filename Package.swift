@@ -71,6 +71,7 @@ let package = Package(
         .testTarget(name: "HomespunCoreTests", dependencies: ["HomespunCore"]),
         .testTarget(name: "HomespunServerTests", dependencies: [
             "HomespunServerKit",
+            "HomespunMedia",
             "HomespunTestSupport",
             .product(name: "Crypto", package: "swift-crypto"),
             .product(name: "HummingbirdTesting", package: "hummingbird"),

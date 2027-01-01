@@ -118,11 +118,13 @@ public enum Synthetic {
         /// Writes Live Photo motion: content identifier, still-image-time track, and its link.
         public var liveIdentifier: String?
         public var cleanAperture: (width: Int, height: Int)?
+        public var pixelAspect: (horizontal: Int, vertical: Int)?
 
         public init(width: Int = 1920, height: Int = 1080, fps: Int32 = 30, frames: Int = 60,
                     bitrate: Int = 20_000_000, audioChannels: UInt32 = 2, audioSampleRate: Int = 44_100,
                     audioBitrate: Int = 128_000, transfer: String? = nil, transform: CGAffineTransform = .identity,
-                    liveIdentifier: String? = nil, cleanAperture: (width: Int, height: Int)? = nil) {
+                    liveIdentifier: String? = nil, cleanAperture: (width: Int, height: Int)? = nil,
+                    pixelAspect: (horizontal: Int, vertical: Int)? = nil) {
             self.width = width
             self.height = height
             self.fps = fps
@@ -135,6 +137,7 @@ public enum Synthetic {
             self.transform = transform
             self.liveIdentifier = liveIdentifier
             self.cleanAperture = cleanAperture
+            self.pixelAspect = pixelAspect
         }
     }
 
@@ -156,6 +159,12 @@ public enum Synthetic {
                                                  AVVideoCleanApertureHeightKey: clap.height,
                                                  AVVideoCleanApertureHorizontalOffsetKey: 0,
                                                  AVVideoCleanApertureVerticalOffsetKey: 0]
+        }
+        if let aspect = spec.pixelAspect {
+            settings[AVVideoPixelAspectRatioKey] = [
+                AVVideoPixelAspectRatioHorizontalSpacingKey: aspect.horizontal,
+                AVVideoPixelAspectRatioVerticalSpacingKey: aspect.vertical,
+            ]
         }
         settings[AVVideoCompressionPropertiesKey] = compression
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)

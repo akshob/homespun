@@ -134,8 +134,16 @@ final class CompareModel {
         }
         if isVideo {
             let player = await asset.player()
+            let size: CGSize?
+            if let video = player?.currentItem { size = await ItemMedia.videoSize(video) }
+            else { size = nil }
             guard !Task.isCancelled, generation == mine else { return }
             compactPlayer = player
+            // Older compact videos can have non-square pixels; Photos' pixel count is not their display size.
+            if let size {
+                compactFacts.width = Int(size.width.rounded())
+                compactFacts.height = Int(size.height.rounded())
+            }
             pair.attach(original: originalPlayer, compact: compactPlayer)
         } else {
             let image = await asset.image(size: nil, fast: false)

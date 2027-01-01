@@ -12,6 +12,31 @@ import UIKit
 @MainActor struct ItemViewerTests {
     private let locale = Locale(identifier: "en_US")
 
+    @Test(arguments: [false, true])
+    func videoComparisonUsesDisplayedGeometryRatherThanEncodedPixelCounts(anamorphic: Bool) async throws {
+        let directory = try Synthetic.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("portrait.mov")
+        try await Synthetic.video(at: file, .init(width: 1280, height: 720, frames: 2, audioChannels: 0,
+            transform: anamorphic ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
+            pixelAspect: anamorphic ? (81, 256) : nil))
+        let asset = AVURLAsset(url: file)
+        let size = try #require(await ItemMedia.videoSize(asset))
+        #expect(abs(size.width / size.height - 9.0 / 16) < 0.001)
+        #expect(size.height > size.width)
+        let item = AVPlayerItem(asset: asset)
+        let crop = AVMutableVideoComposition()
+        crop.renderSize = CGSize(width: 320, height: 320)
+        crop.frameDuration = CMTime(value: 1, timescale: 30)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        instruction.layerInstructions = [AVMutableVideoCompositionLayerInstruction(assetTrack: track)]
+        crop.instructions = [instruction]
+        item.videoComposition = crop
+        #expect(await ItemMedia.videoSize(item) == crop.renderSize)
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!

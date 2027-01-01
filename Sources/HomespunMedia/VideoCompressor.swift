@@ -48,7 +48,7 @@ public struct FFmpegVideoCompressor: Sendable {
     public init(profile: CompressionProfile = .standard) { self.profile = profile }
 
     public func arguments(input: URL, output: URL, probe: VideoProbe) -> [String] {
-        let size = profile.videoSize(width: probe.width, height: probe.height)
+        let size = profile.videoSize(width: probe.orientedWidth, height: probe.orientedHeight)
         var arguments = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-xerror",
                          "-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1",
                          "-max_alloc", "268435456", "-progress", "pipe:1", "-stats_period", "30", "-y", "-i", input.path,
@@ -116,9 +116,13 @@ public struct FFmpegVideoCompressor: Sendable {
             return .init(mode: .originalKeptNotSmaller, sha256: copy.sha256, size: copy.size)
         }
         let result = try VideoProbe.read(partial)
-        let box = profile.videoSize(width: probe.width, height: probe.height)
+        let box = profile.videoSize(width: probe.orientedWidth, height: probe.orientedHeight)
         guard result.width <= box.width, result.height <= box.height else {
             throw VideoCompressionError.dimensionsExceedProfile(result.width, result.height)
+        }
+        let aspectChange = abs(result.displayAspectRatio / probe.displayAspectRatio - 1)
+        guard aspectChange.isFinite, aspectChange <= max(0.001, 2 / Double(min(box.width, box.height))) else {
+            throw VideoCompressionError.verificationFailed("Video display aspect ratio changed")
         }
         if probe.isHLG, !result.isHLG || result.hasDolbyVisionConfiguration {
             throw VideoCompressionError.verificationFailed("HLG output is not plain HLG")

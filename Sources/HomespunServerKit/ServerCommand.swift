@@ -5,7 +5,7 @@ import Foundation
 /// `ServerCommand.run(connectors:)` from its own `main`.
 public enum ServerCommand {
     static let usage = """
-        usage: homespun-server [serve | pair | certificate | install-service | devices | revoke <device-id> | import <manifest> | resync-history] [options]
+        usage: homespun-server [serve | pair | certificate | install-service | devices | revoke <device-id> | import <manifest> | resync-history | repair-video-geometry] [options]
 
           serve              Run the server (default).
           pair               Show a QR code and link to pair the Homespun app (one use, 10 minutes;
@@ -16,6 +16,9 @@ public enum ServerCommand {
           certificate        Show the server's key fingerprint. --renew renews the certificate;
                              --new-key replaces the key and keeps the previous identity in tls/.
           revoke <id>        Stop a device from using the server.
+          repair-video-geometry
+                             Offline: rebuild compact videos with incorrect display geometry from verified originals.
+                             Stop the server first. --dry-run lists affected copies. Old files are retained.
           resync-history     After an offline catalog restore, advance its backup history epoch
                              before restarting. Refuses while serving. Originals are retained.
           import <manifest>  Record originals already kept elsewhere, and the compact copies made from
@@ -161,6 +164,12 @@ public enum ServerCommand {
             case "resync-history" where arguments.count == 1:
                 let origin = try await server.rotateBackupHistoryAfterRestore()
                 print("Backup history advanced to \(origin.historyEpoch). Devices must reconcile a new snapshot; originals were retained.")
+            case "repair-video-geometry" where arguments.count == 1 || arguments == ["repair-video-geometry", "--dry-run"]:
+                let dryRun = arguments.contains("--dry-run")
+                let count = try await server.repairVideoGeometry(dryRun: dryRun) { line in
+                    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+                }
+                print("\(count) video copies \(dryRun ? "need repair" : "repaired"). Originals and previous copies were retained.")
             case "import":
                 var rest = Array(arguments.dropFirst()), jobs = 4
                 let dryRun = rest.contains("--dry-run"), copy = rest.contains("--copy")
