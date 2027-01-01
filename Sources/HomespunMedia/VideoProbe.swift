@@ -48,9 +48,15 @@ public struct VideoProbe: Equatable, Sendable {
 
     var orientedWidth: Int { swapsDimensions ? height : width }
     var orientedHeight: Int { swapsDimensions ? width : height }
-    var displayAspectRatio: Double {
+    public var displayAspectRatio: Double {
         let ratio = Double(width) * sampleAspectRatio / Double(height)
         return swapsDimensions ? 1 / ratio : ratio
+    }
+
+    public func needsGeometryRepair(comparedTo source: VideoProbe) -> Bool {
+        let change = abs(displayAspectRatio / source.displayAspectRatio - 1)
+        return !change.isFinite || change > 0.01
+            || abs(source.sampleAspectRatio - 1) < 0.001 && abs(sampleAspectRatio - 1) > 0.01
     }
 
     /// Reasons to keep the video unchanged, matching PhotoRelay: PQ HDR, Dolby Vision without

@@ -68,6 +68,16 @@ Live Photo motion is compressed only with AVFoundation (on the phone or a Mac).
 FFmpeg breaks the links between the still and its motion, so iOS no longer treats
 the pair as a Live Photo.
 
+### Repairing older compact videos
+
+Stop Homespun Server and back up its data folder before running
+`homespun-server repair-video-geometry --dry-run`. Remove `--dry-run` to rebuild
+affected ordinary videos from size- and SHA-256-verified originals. The command
+refuses to run beside a live server. It publishes new compact files, retains the
+old files and derivative identities, and writes a local repair audit record.
+Start the server again afterwards. Copies previously imported into Apple Photos
+are separate files; server maintenance does not silently edit or delete them.
+
 ## Safety rules
 
 - An original's SHA-256 is its identity.
