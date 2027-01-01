@@ -62,7 +62,7 @@ func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: B
                  "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "pools=1:frame-threads=1", bad.path])
         let badBytes = try Data(contentsOf: bad)
         let file = CompactRecord(role: .video, filename: bad.lastPathComponent, size: badBytes.count,
-                                 sha256: Fingerprint.sha256(of: badBytes), path: bad.path)
+                                 sha256: Fingerprint.sha256(of: badBytes), path: fixture.server.storage.relative(bad))
         if let requestID {
             try await fixture.server.catalog.substituteBadVideoForTest(requestID, file: file)
             oldRevision = try await client.call("/api/v2/backup-requests/\(requestID)", token: token)
@@ -107,7 +107,7 @@ func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: B
         } else {
             let current = try #require(try await fixture.server.catalog.compact(original.sha256).first)
             #expect(current.sha256 != file.sha256)
-            repaired = URL(fileURLWithPath: current.path)
+            repaired = try #require(fixture.server.storage.resolve(current.path))
         }
         let probe = try VideoProbe.read(repaired)
         #expect(probe.width == 180 && probe.height == 320 && probe.sampleAspectRatio == 1)

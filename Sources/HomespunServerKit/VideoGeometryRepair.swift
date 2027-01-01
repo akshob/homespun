@@ -163,6 +163,7 @@ extension HomespunServer {
             file.sha1 = verified.sha1
             try BackupDurability.publish(resultURL, root: storage.root)
             try FileManager.default.setAttributes([.posixPermissions: 0o440], ofItemAtPath: resultURL.path)
+            file.path = storage.relative(resultURL)
             let audit = storage.root.appendingPathComponent("video-repair-" + output.uuidString.lowercased() + ".json")
             let record = ["asset": candidate.asset, "previous_sha256": candidate.compact.sha256,
                           "previous_path": candidate.compact.path, "previous_generation": candidate.derivative ?? "",
