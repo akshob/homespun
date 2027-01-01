@@ -90,9 +90,11 @@ extension Catalog {
                     """, [.text(file.filename), .integer(Int64(file.size)), .text(file.sha256),
                            .text(file.path), .text(candidate.asset)])
             }
-            try database.execute("""
-                INSERT OR IGNORE INTO made_copies(sha256, asset_id, role, created_at, sha1) VALUES(?, ?, 'video', ?, ?)
-                """, [.text(file.sha256), .text(candidate.asset), .text(Timestamp.string()), file.sha1.sqlValue])
+            if file.sha256 != candidate.original.sha256 {
+                try database.execute("""
+                    INSERT OR IGNORE INTO made_copies(sha256, asset_id, role, created_at, sha1) VALUES(?, ?, 'video', ?, ?)
+                    """, [.text(file.sha256), .text(candidate.asset), .text(Timestamp.string()), file.sha1.sqlValue])
+            }
         }
     }
 }
@@ -101,6 +103,17 @@ extension HomespunServer {
     /// Offline maintenance only. Every old derivative remains available by its original identity.
     public func repairVideoGeometry(dryRun: Bool = false,
                                     progress: @Sendable (String) -> Void = { _ in }) async throws -> Int {
+        try await repairVideoGeometry(dryRun: dryRun, progress: progress) { source, output, profile in
+            #if os(Linux) || os(macOS)
+            try await detached { try FFmpegVideoCompressor(profile: profile).compress(input: source, output: output) }
+            #else
+            throw CocoaError(.featureUnsupported)
+            #endif
+        }
+    }
+
+    func repairVideoGeometry(dryRun: Bool = false, progress: @Sendable (String) -> Void = { _ in },
+                             encode: @Sendable (URL, URL, CompressionProfile) async throws -> VideoCompressionResult) async throws -> Int {
         #if os(Linux) || os(macOS)
         let ownership = try ServerOwnership(dataDirectory: configuration.dataDirectory)
         defer { withExtendedLifetime(ownership) {} }
@@ -144,12 +157,19 @@ extension HomespunServer {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             var published = false
             defer { if !published { try? FileManager.default.removeItem(at: directory) } }
-            let outcome = try await Compactor(profile: candidate.profile).compact(kind: .video,
-                sources: [.video: copy], baseName: candidate.original.filename, into: directory)
-            guard outcome.state == .ready, outcome.files.count == 1, var file = outcome.files.first else {
-                throw Compactor.Unprocessable(description: "No smaller valid repair was produced; originals and old copies were retained.")
+            let resultURL = directory.appendingPathComponent(Storage.sanitized(candidate.original.filename))
+            let result = try await encode(copy, resultURL, candidate.profile)
+            guard result.mode != .originalKeptHeld else {
+                throw Compactor.Unprocessable(description: "This video needs an unvalidated conversion; originals and old copies were retained.")
             }
-            let resultURL = URL(fileURLWithPath: file.path)
+            var file = CompactRecord(role: .video, filename: resultURL.lastPathComponent,
+                size: result.size, sha256: result.sha256, path: resultURL.path)
+            if result.mode == .originalKeptNotSmaller {
+                guard result.sha256 == candidate.original.sha256, result.size == candidate.original.size else {
+                    throw Compactor.Unprocessable(description: "The kept original did not match its verified identity.")
+                }
+                progress("Keeping original quality for video \(candidate.asset.prefix(12)); a smaller correction was not available.")
+            }
             let after = try await detached { try VideoProbe.read(resultURL) }
             guard !after.needsGeometryRepair(comparedTo: before) else {
                 throw Compactor.Unprocessable(description: "The repaired video still has invalid geometry.")
@@ -168,7 +188,7 @@ extension HomespunServer {
             let record = ["asset": candidate.asset, "previous_sha256": candidate.compact.sha256,
                           "previous_path": candidate.compact.path, "previous_generation": candidate.derivative ?? "",
                           "replacement_sha256": file.sha256, "replacement_path": file.path,
-                          "replacement_generation": output.uuidString.lowercased()]
+                          "replacement_generation": output.uuidString.lowercased(), "replacement_mode": result.mode.rawValue]
             try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]).write(to: audit, options: .atomic)
             try await catalog.publishVideoRepair(candidate, output: output, file: file)
             published = true

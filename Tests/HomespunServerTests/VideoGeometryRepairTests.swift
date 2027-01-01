@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 import HomespunCore
-import HomespunMedia
+@testable import HomespunMedia
 import Testing
 @testable import HomespunServerKit
 
@@ -19,6 +19,10 @@ extension Catalog {
         try database.query("SELECT count(*) AS n FROM backup_derivatives").first!["n"]!.int!
     }
 
+    func compactHashCountForRepairTest(_ hash: String) throws -> Int {
+        try database.query("SELECT count(*) AS n FROM made_copies WHERE sha256 = ?", [.text(hash)]).first!["n"]!.int!
+    }
+
     func requeueWithEqualDerivativeTimestampsForRepairTest(_ manifest: String) throws {
         try database.execute("UPDATE backup_derivatives SET created_at = '2027-01-01T00:00:00Z' WHERE manifest_id = ?",
                              [.text(manifest)])
@@ -27,8 +31,12 @@ extension Catalog {
     }
 }
 
-@Test(.enabled(if: ffmpegAvailable), arguments: [(false, false), (true, false), (false, true), (true, true)])
-func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: Bool, corruptOriginal: Bool) async throws {
+@Test(.enabled(if: ffmpegAvailable), arguments: [
+    (false, false, false), (true, false, false), (false, true, false), (true, true, false),
+    (false, false, true), (true, false, true),
+])
+func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: Bool, corruptOriginal: Bool,
+                                                                   keepOriginal: Bool) async throws {
     let fixture = try await Fixture()
     try await fixture.test { client, token in
         let seed = fixture.directory.appendingPathComponent("seed.mp4")
@@ -95,7 +103,16 @@ func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: B
             #expect(try await fixture.server.catalog.videoRepairCandidates(profile: testProfile).first?.compact.sha256 == file.sha256)
             return
         }
-        #expect(try await fixture.server.repairVideoGeometry() == 1)
+        if keepOriginal {
+            let repaired = try await fixture.server.repairVideoGeometry { source, output, _ in
+                let copy = try MediaFiles.publishCopy(of: source, to: output)
+                return .init(mode: .originalKeptNotSmaller, sha256: copy.sha256, size: copy.size)
+            }
+            #expect(repaired == 1)
+            #expect(try await fixture.server.catalog.compactHashCountForRepairTest(original.sha256) == 0)
+        } else {
+            #expect(try await fixture.server.repairVideoGeometry() == 1)
+        }
         #expect(try await fixture.server.repairVideoGeometry(dryRun: true) == 0)
         #expect(try Data(contentsOf: source) == bytes)
         #expect(try Data(contentsOf: bad) == badBytes)
@@ -121,7 +138,11 @@ func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: B
             repaired = try #require(fixture.server.storage.resolve(current.path))
         }
         let probe = try VideoProbe.read(repaired)
-        #expect(probe.width == 180 && probe.height == 320 && probe.sampleAspectRatio == 1)
+        if keepOriginal {
+            #expect(try Data(contentsOf: repaired) == bytes)
+        } else {
+            #expect(probe.width == 180 && probe.height == 320 && probe.sampleAspectRatio == 1)
+        }
         #expect(!probe.needsGeometryRepair(comparedTo: try VideoProbe.read(source)))
         let ownership = try ServerOwnership(dataDirectory: fixture.server.configuration.dataDirectory)
         await #expect(throws: ServerOwnership.Busy.self) { try await fixture.server.repairVideoGeometry() }
