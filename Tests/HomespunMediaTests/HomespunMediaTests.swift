@@ -57,6 +57,32 @@ import Darwin
     #expect(FFmpegVideoCompressor.durationsMatch(nil, 3))
 }
 
+@Test(arguments: [-270.0, -90, 90, 270])
+func ffmpegSizesAfterDisplayMatrixRotation(rotation: Double) throws {
+    let json = """
+    {"streams":[{"index":0,"codec_type":"video","width":1920,"height":1080,"sample_aspect_ratio":"1:1",
+      "side_data_list":[{"side_data_type":"Display Matrix","rotation":\(rotation)}]}]}
+    """
+    let probe = try VideoProbe.parse(Data(json.utf8))
+    let args = FFmpegVideoCompressor().arguments(input: URL(fileURLWithPath: "/in.mov"),
+                                                 output: URL(fileURLWithPath: "/out.mov"), probe: probe)
+    #expect(args.contains("scale=720:1280"))
+    #expect(abs(probe.displayAspectRatio - 9.0 / 16) < 0.0001)
+}
+
+@Test func legacyRotationAndAnamorphicDisplayGeometryAreRead() throws {
+    let json = """
+    {"streams":[{"index":0,"codec_type":"video","width":1280,"height":720,"tags":{"rotate":"90"}},
+      {"index":1,"codec_type":"video","width":1280,"height":720,"sample_aspect_ratio":"81:256"}]}
+    """
+    let rotated = try VideoProbe.parse(Data(json.utf8))
+    #expect(rotated.orientedWidth == 720 && rotated.orientedHeight == 1280)
+    let anamorphic = try VideoProbe.parse(Data("""
+        {"streams":[{"index":0,"codec_type":"video","width":1280,"height":720,"sample_aspect_ratio":"81:256"}]}
+        """.utf8))
+    #expect(abs(rotated.displayAspectRatio - anamorphic.displayAspectRatio) < 0.0001)
+}
+
 #if os(Linux) || os(macOS)
 @Test func cancelledCodecDiscoveryDoesNotPoisonLaterProbes() {
     let cache = FFmpegCodecs.Cache()
@@ -166,6 +192,31 @@ func compressesSyntheticVideoEndToEnd() throws {
     let probe = try VideoProbe.read(output)
     #expect(probe.width == 1280 && probe.height == 720 && probe.audioStreams.count == 1)
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == ["in.mp4", "out.mp4"])
+}
+
+@Test(.enabled(if: ProcessRunner.available("ffmpeg")), arguments: [
+    (-90, 1920, 1080), (90, 1920, 1080), (180, 1920, 1080), (-90, 1280, 720),
+])
+func compressesRotatedVideoWithoutAnamorphicCompensation(rotation: Int, width: Int, height: Int) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let source = directory.appendingPathComponent("source.mp4")
+    let input = directory.appendingPathComponent("rotated.mp4")
+    let output = directory.appendingPathComponent("compact.mp4")
+    try ProcessRunner.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=\(width)x\(height):rate=30:duration=1",
+                           "-c:v", "mpeg4", "-q:v", "2", source.path])
+    try ProcessRunner.run(["ffmpeg", "-v", "error", "-i", source.path, "-c", "copy",
+                           "-metadata:s:v:0", "rotate=\(rotation)", input.path])
+    let before = try VideoProbe.read(input)
+    #expect(abs(before.rotation) == Double(abs(rotation)))
+    let result = try FFmpegVideoCompressor().compress(input: input, output: output)
+    #expect(result.mode == .transcoded)
+    let after = try VideoProbe.read(output)
+    #expect(after.width == (rotation == 180 ? 1280 : 720))
+    #expect(after.height == (rotation == 180 ? 720 : 1280))
+    #expect(after.rotation == 0 && after.sampleAspectRatio == 1)
+    #expect(abs(after.displayAspectRatio - before.displayAspectRatio) < 0.0001)
 }
 
 @Test(.enabled(if: ProcessRunner.available("ffmpeg")), arguments: [

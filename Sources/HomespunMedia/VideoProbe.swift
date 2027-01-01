@@ -17,10 +17,14 @@ public struct VideoProbe: Equatable, Sendable {
     /// Audio tracks ffmpeg can't decode, left out of `audioStreams`: newer iPhones record Apple's
     /// spatial audio (APAC) next to an ordinary stereo track, which the compact copy keeps.
     public var undecodableAudio = 0
+    /// FFmpeg applies the display matrix before the scale filter.
+    public var rotation: Double
+    public var sampleAspectRatio: Double
 
     public init(width: Int, height: Int, videoDuration: Double?, containerDuration: Double?, audioStreams: [Int],
                 videoStreamIndex: Int = 0, colorTransfer: String? = nil, frameRate: Double = 0,
-                hasDolbyVisionConfiguration: Bool = false, contentIdentifier: String? = nil, undecodableAudio: Int = 0) {
+                hasDolbyVisionConfiguration: Bool = false, contentIdentifier: String? = nil, undecodableAudio: Int = 0,
+                rotation: Double = 0, sampleAspectRatio: Double = 1) {
         self.width = width
         self.height = height
         self.videoDuration = videoDuration
@@ -32,9 +36,22 @@ public struct VideoProbe: Equatable, Sendable {
         self.hasDolbyVisionConfiguration = hasDolbyVisionConfiguration
         self.contentIdentifier = contentIdentifier
         self.undecodableAudio = undecodableAudio
+        self.rotation = rotation
+        self.sampleAspectRatio = sampleAspectRatio
     }
 
     public var isHLG: Bool { colorTransfer == "arib-std-b67" }
+
+    var swapsDimensions: Bool {
+        abs(abs(rotation.truncatingRemainder(dividingBy: 180)) - 90) < 1
+    }
+
+    var orientedWidth: Int { swapsDimensions ? height : width }
+    var orientedHeight: Int { swapsDimensions ? width : height }
+    var displayAspectRatio: Double {
+        let ratio = Double(width) * sampleAspectRatio / Double(height)
+        return swapsDimensions ? 1 / ratio : ratio
+    }
 
     /// Reasons to keep the video unchanged, matching PhotoRelay: PQ HDR, Dolby Vision without
     /// an HLG base layer, and more than 60 frames per second.
@@ -58,7 +75,7 @@ public struct VideoProbe: Equatable, Sendable {
 
     /// `decodable`: the codecs ffmpeg can decode (nil: don't check).
     static func parse(_ data: Data, decodable: Set<String>? = nil) throws -> VideoProbe {
-        struct SideData: Decodable { let side_data_type: String? }
+        struct SideData: Decodable { let side_data_type: String?; let rotation: Double? }
         struct Disposition: Decodable { let attached_pic: Int? }
         struct Stream: Decodable {
             let index: Int
@@ -70,6 +87,8 @@ public struct VideoProbe: Equatable, Sendable {
             let color_transfer: String?
             let avg_frame_rate: String?
             let r_frame_rate: String?
+            let sample_aspect_ratio: String?
+            let tags: [String: String]?
             let side_data_list: [SideData]?
             let disposition: Disposition?
         }
@@ -93,13 +112,24 @@ public struct VideoProbe: Equatable, Sendable {
             ($0.side_data_type ?? "").lowercased().contains("dovi") || ($0.side_data_type ?? "").lowercased().contains("dolby vision")
         } ?? false
         let tags = output.format?.tags ?? [:]
+        let rotation = video.side_data_list?.first(where: { $0.side_data_type == "Display Matrix" })?.rotation
+            ?? video.tags?["rotate"].flatMap(Double.init) ?? 0
+        let aspect = video.sample_aspect_ratio?.split(separator: ":")
+        let sampleAspectRatio: Double
+        if let aspect, aspect.count == 2, let numerator = Double(aspect[0]),
+           let denominator = Double(aspect[1]), numerator > 0, denominator > 0 {
+            sampleAspectRatio = numerator / denominator
+        } else {
+            sampleAspectRatio = 1
+        }
         return VideoProbe(width: width, height: height, videoDuration: video.duration.flatMap(Double.init),
                           containerDuration: output.format?.duration.flatMap(Double.init), audioStreams: audio,
                           videoStreamIndex: video.index, colorTransfer: video.color_transfer,
                           frameRate: rate(video.avg_frame_rate) ?? rate(video.r_frame_rate) ?? 0,
                           hasDolbyVisionConfiguration: dolbyVision,
                           contentIdentifier: tags["com.apple.quicktime.content.identifier"],
-                          undecodableAudio: named.count - audio.count)
+                          undecodableAudio: named.count - audio.count,
+                          rotation: rotation, sampleAspectRatio: sampleAspectRatio)
     }
 }
 
