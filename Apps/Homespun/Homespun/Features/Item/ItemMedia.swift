@@ -192,6 +192,14 @@ enum ItemMedia {
         return facts
     }
 
+    @MainActor static func videoSize(_ item: AVPlayerItem) async -> CGSize? {
+        if let composition = item.videoComposition {
+            let size = composition.renderSize
+            if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 { return size }
+        }
+        return await videoSize(item.asset)
+    }
+
     nonisolated static func videoSize(_ asset: AVAsset) async -> CGSize? {
         if let track = try? await asset.loadTracks(withMediaType: .video).first,
            let loaded = try? await track.load(.naturalSize, .preferredTransform) {

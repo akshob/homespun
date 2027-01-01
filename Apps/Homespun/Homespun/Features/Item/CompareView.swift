@@ -135,7 +135,7 @@ final class CompareModel {
         if isVideo {
             let player = await asset.player()
             let size: CGSize?
-            if let video = player?.currentItem?.asset { size = await ItemMedia.videoSize(video) }
+            if let video = player?.currentItem { size = await ItemMedia.videoSize(video) }
             else { size = nil }
             guard !Task.isCancelled, generation == mine else { return }
             compactPlayer = player

@@ -24,6 +24,17 @@ import UIKit
         let size = try #require(await ItemMedia.videoSize(asset))
         #expect(abs(size.width / size.height - 9.0 / 16) < 0.001)
         #expect(size.height > size.width)
+        let item = AVPlayerItem(asset: asset)
+        let crop = AVMutableVideoComposition()
+        crop.renderSize = CGSize(width: 320, height: 320)
+        crop.frameDuration = CMTime(value: 1, timescale: 30)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        instruction.layerInstructions = [AVMutableVideoCompositionLayerInstruction(assetTrack: track)]
+        crop.instructions = [instruction]
+        item.videoComposition = crop
+        #expect(await ItemMedia.videoSize(item) == crop.renderSize)
     }
 
     private var calendar: Calendar {
