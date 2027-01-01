@@ -424,7 +424,7 @@ extension Catalog {
             """, [.text(manifest)]) {
             let recipe = request["recipe_id"]!.string!
             if let ready = try database.query("""
-                SELECT id FROM backup_derivatives WHERE manifest_id = ? AND recipe_id = ? ORDER BY created_at DESC LIMIT 1
+                SELECT id FROM backup_derivatives WHERE manifest_id = ? AND recipe_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1
                 """, [.text(manifest), .text(recipe)]).first?["id"]?.string {
                 try database.execute("UPDATE backup_requests SET derivative_id = ?, compact_state = 'ready', message = NULL WHERE id = ?",
                                      [.text(ready), .text(request["id"]!.string!)])

@@ -18,6 +18,13 @@ extension Catalog {
     func derivativeCountForRepairTest() throws -> Int {
         try database.query("SELECT count(*) AS n FROM backup_derivatives").first!["n"]!.int!
     }
+
+    func requeueWithEqualDerivativeTimestampsForRepairTest(_ manifest: String) throws {
+        try database.execute("UPDATE backup_derivatives SET created_at = '2027-01-01T00:00:00Z' WHERE manifest_id = ?",
+                             [.text(manifest)])
+        try queueBackupIfComplete(manifest)
+        try refreshBackupRequests(manifest)
+    }
 }
 
 @Test(.enabled(if: ffmpegAvailable), arguments: [(false, false), (true, false), (false, true), (true, true)])
@@ -100,6 +107,10 @@ func repairsVideoGeometryWithoutOverwritingOriginalsOrEarlierCopies(versioned: B
             #expect(derivative.generationID != oldGeneration)
             #expect(latest.revision > oldRevision!)
             #expect(try await fixture.server.catalog.derivativeCountForRepairTest() == 2)
+            try await fixture.server.catalog.requeueWithEqualDerivativeTimestampsForRepairTest(latest.version.manifestID)
+            let requeued = try await client.call("/api/v2/backup-requests/\(requestID)", token: token)
+                .decode(BackupAPI.Receipt.self)
+            #expect(requeued.derivative?.generationID == derivative.generationID)
             let old = try await client.call("/api/v2/derivatives/\(oldGeneration!)/resources/video", token: token)
             #expect(old.data == badBytes)
             repaired = fixture.server.storage.compact("v2-" + derivative.generationID.uuidString.lowercased())

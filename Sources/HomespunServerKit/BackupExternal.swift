@@ -180,7 +180,7 @@ extension Catalog {
                 continue
             }
             if let ready = try database.query("""
-                SELECT id FROM backup_derivatives WHERE manifest_id = ? AND recipe_id = ? ORDER BY created_at DESC LIMIT 1
+                SELECT id FROM backup_derivatives WHERE manifest_id = ? AND recipe_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1
                 """, [.text(manifest), .text(row["recipe_id"]!.string!)]).first?["id"]?.string {
                 try database.execute("UPDATE backup_requests SET compact_state = 'ready', derivative_id = ? WHERE id = ?",
                                      [.text(ready), .text(row["id"]!.string!)])
