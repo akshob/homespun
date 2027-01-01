@@ -12,6 +12,20 @@ import UIKit
 @MainActor struct ItemViewerTests {
     private let locale = Locale(identifier: "en_US")
 
+    @Test(arguments: [false, true])
+    func videoComparisonUsesDisplayedGeometryRatherThanEncodedPixelCounts(anamorphic: Bool) async throws {
+        let directory = try Synthetic.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("portrait.mov")
+        try await Synthetic.video(at: file, .init(width: 1280, height: 720, frames: 2, audioChannels: 0,
+            transform: anamorphic ? .identity : CGAffineTransform(rotationAngle: .pi / 2),
+            pixelAspect: anamorphic ? (81, 256) : nil))
+        let asset = AVURLAsset(url: file)
+        let size = try #require(await ItemMedia.videoSize(asset))
+        #expect(abs(size.width / size.height - 9.0 / 16) < 0.001)
+        #expect(size.height > size.width)
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!

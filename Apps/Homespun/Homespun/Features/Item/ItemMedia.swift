@@ -185,13 +185,21 @@ enum ItemMedia {
             facts.format = MediaFacts.videoFormat(header: (try? handle.read(upToCount: 12)) ?? Data())
             try? handle.close()
         }
-        if let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
-           let loaded = try? await track.load(.naturalSize, .preferredTransform) {
-            let upright = loaded.0.applying(loaded.1)
-            facts.width = Int(abs(upright.width).rounded())
-            facts.height = Int(abs(upright.height).rounded())
+        if let size = await videoSize(AVURLAsset(url: url)) {
+            facts.width = Int(size.width.rounded())
+            facts.height = Int(size.height.rounded())
         }
         return facts
+    }
+
+    nonisolated static func videoSize(_ asset: AVAsset) async -> CGSize? {
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let loaded = try? await track.load(.naturalSize, .preferredTransform) {
+            let upright = loaded.0.applying(loaded.1)
+            let size = CGSize(width: abs(upright.width), height: abs(upright.height))
+            if size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 { return size }
+        }
+        return nil
     }
 }
 
