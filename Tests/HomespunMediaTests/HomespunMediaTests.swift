@@ -206,8 +206,8 @@ func compressesRotatedVideoWithoutAnamorphicCompensation(rotation: Int, width: I
     let output = directory.appendingPathComponent("compact.mp4")
     try ProcessRunner.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=\(width)x\(height):rate=30:duration=1",
                            "-c:v", "mpeg4", "-q:v", "2", source.path])
-    try ProcessRunner.run(["ffmpeg", "-v", "error", "-i", source.path, "-c", "copy",
-                           "-metadata:s:v:0", "rotate=\(rotation)", input.path])
+    try ProcessRunner.run(["ffmpeg", "-v", "error", "-display_rotation", String(rotation),
+                           "-i", source.path, "-c", "copy", input.path])
     let before = try VideoProbe.read(input)
     #expect(abs(before.rotation) == Double(abs(rotation)))
     let result = try FFmpegVideoCompressor().compress(input: input, output: output)
