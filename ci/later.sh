@@ -1,7 +1,7 @@
 #!/bin/zsh
 # SPDX-License-Identifier: Apache-2.0
-# Compact copies later (CompactLaterUITests): old synthetic media plus two items made today and the
-# seed video, against a temporary server; checks what the server's trash holds afterwards.
+# Compact copies later (CompactLaterUITests): old synthetic media, including the seed videos, plus two
+# items generated at run time, against a temporary server; checks what the server's trash holds afterwards.
 #   later.sh <name> <device type> <port> [open]
 set -uo pipefail
 source ${0:A:h}/env.sh
@@ -38,7 +38,7 @@ CODE=$(timed server.pair pairing_output | sed -n "s/^Pairing code: \([A-Z0-9-]*\
 [[ -n $CODE ]] || { echo "no pairing code"; exit 1; }
 RESULT=$RESULTS/$NAME.xcresult; rm -rf $RESULT
 stamp xcodebuild.start
-TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:$PORT TEST_RUNNER_HOMESPUN_PAIRING_CODE=$CODE TEST_RUNNER_HOMESPUN_RECENT=3 \
+TEST_RUNNER_HOMESPUN_SERVER=127.0.0.1:$PORT TEST_RUNNER_HOMESPUN_PAIRING_CODE=$CODE TEST_RUNNER_HOMESPUN_RECENT=2 \
   test_without_building $RESULT -only-testing:HomespunUITests/CompactLaterUITests $(test_retries) \
   2>&1 | tee $RESULTS/$NAME.log | filter
 STATUS=${pipestatus[1]}
